@@ -2,6 +2,23 @@
 
 use crate::domain::model::{Element, MaterialGroupId};
 
+/// Embedded 256×256 PNG application window and taskbar icon.
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/app_icon.png");
+
+/// Decodes [`APP_ICON_PNG`] into [`egui::IconData`] for the native window and taskbar.
+#[must_use]
+pub fn load_window_icon() -> Option<egui::IconData> {
+    let img = image::load_from_memory(APP_ICON_PNG).ok()?;
+    let rgba = img.into_rgba8();
+    let width = rgba.width();
+    let height = rgba.height();
+    Some(egui::IconData {
+        rgba: rgba.into_raw(),
+        width,
+        height,
+    })
+}
+
 /// Built-in bundled icons for fixed Genshin Impact materials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BuiltinIcon {
@@ -178,5 +195,15 @@ mod tests {
             BuiltinIcon::for_fixed_slot(MaterialGroupId::WorldBoss, Element::Pyro, 0),
             None
         );
+    }
+
+    #[test]
+    fn window_icon_decodes_to_256x256_rgba() {
+        let Some(icon) = load_window_icon() else {
+            panic!("expected APP_ICON_PNG to decode into IconData");
+        };
+        assert_eq!(icon.width, 256);
+        assert_eq!(icon.height, 256);
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
     }
 }

@@ -29,17 +29,27 @@ pub fn draw_sidebar_panel(
                 .inner_margin(egui::Margin::same(14)),
         )
         .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Genshin Tracker")
-                    .size(18.0)
-                    .strong()
-                    .color(theme::TEXT_PRIMARY),
-            );
-            ui.label(
-                egui::RichText::new("Character Pre-Farm")
-                    .size(12.0)
-                    .color(theme::TEXT_MUTED),
-            );
+            ui.horizontal(|ui| {
+                if let Some(tex) = images.get_or_load_app_icon(ui.ctx()) {
+                    ui.add(
+                        egui::Image::from_texture((tex.id(), egui::vec2(26.0, 26.0)))
+                            .corner_radius(CornerRadius::same(6)),
+                    );
+                }
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("Genshin Tracker")
+                            .size(18.0)
+                            .strong()
+                            .color(theme::TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        egui::RichText::new("Character Pre-Farm")
+                            .size(12.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                });
+            });
 
             ui.add_space(10.0);
 

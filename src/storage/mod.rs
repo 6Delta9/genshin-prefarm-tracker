@@ -13,7 +13,7 @@ use crate::domain::model::TrackerState;
 
 const STATE_FILE_NAME: &str = "tracker_state.json";
 const STATE_TMP_NAME: &str = "tracker_state.json.tmp";
-const MAX_IMAGE_DIM: u32 = 256;
+const MAX_IMAGE_DIM: u32 = 384;
 
 static IMAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -111,7 +111,7 @@ impl AppStorage {
         Ok(())
     }
 
-    /// Decodes a local image, center-crops it to a square, downscales to at most 256×256,
+    /// Decodes a local image, center-crops it to a square, downscales to at most 384×384,
     /// saves it as a PNG under `images/`, and returns its relative filename.
     ///
     /// # Errors
@@ -261,9 +261,9 @@ mod tests {
         let temp = TempDirGuard::new("import_image");
         let storage = AppStorage::with_root(temp.path.clone());
 
-        // 1. Large non-square PNG (400x300) -> cropped to 300x300 -> downscaled to 256x256.
+        // 1. Large non-square PNG (600x400) -> cropped to 400x400 -> downscaled to 384x384.
         let large_src = temp.path.join("large.png");
-        let large_img = RgbaImage::from_pixel(400, 300, Rgba([120, 180, 240, 255]));
+        let large_img = RgbaImage::from_pixel(600, 400, Rgba([120, 180, 240, 255]));
         if let Err(err) = large_img.save_with_format(&large_src, ImageFormat::Png) {
             panic!("failed to write test PNG: {err}");
         }
@@ -286,7 +286,7 @@ mod tests {
         let Ok(imported) = image::open(&resolved) else {
             panic!("failed to reopen imported PNG");
         };
-        assert_eq!((imported.width(), imported.height()), (256, 256));
+        assert_eq!((imported.width(), imported.height()), (384, 384));
 
         // 2. Small non-square PNG (100x60) -> cropped to 60x60, not upscaled.
         let small_src = temp.path.join("small.png");

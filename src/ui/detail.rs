@@ -122,6 +122,8 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool
                     draw_targets_strip(ui, plan, ctx.dirty);
                     ui.add_space(10.0);
                     draw_filter_bar(ui, &mut ctx.view_state.filter);
+                    ui.add_space(6.0);
+                    draw_photo_tip_banner(ui);
                     ui.add_space(8.0);
 
                     let req = plan.requirements();
@@ -174,6 +176,7 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool
                             .corner_radius(CornerRadius::same(8))
                             .inner_margin(egui::Margin::same(16))
                             .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
                                 ui.label(
                                     egui::RichText::new(
                                         "No material groups match the current filter and targets.",
@@ -266,6 +269,7 @@ fn draw_header_band(
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 let outcome = draw_avatar_or_placeholder(
                     ui,
@@ -295,77 +299,29 @@ fn draw_header_band(
                 ui.add_space(8.0);
 
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        let name_edit = egui::TextEdit::singleline(&mut plan.name)
-                            .desired_width(210.0)
-                            .font(egui::FontId::proportional(17.0));
-                        if ui.add(name_edit).changed() {
-                            *dirty = true;
-                        }
-
-                        let elem_color = theme::element_color(plan.element);
-                        egui::ComboBox::from_id_salt(("element_combo", char_id))
-                            .selected_text(
-                                egui::RichText::new(plan.element.label()).color(elem_color),
-                            )
-                            .show_ui(ui, |ui| {
-                                for elem in Element::ALL {
-                                    let resp = ui.selectable_value(
-                                        &mut plan.element,
-                                        elem,
-                                        egui::RichText::new(elem.label())
-                                            .color(theme::element_color(elem)),
+                    let row_width = ui.available_width();
+                    let name_width = (row_width * 0.34).clamp(150.0, 230.0);
+                    if row_width >= 490.0 {
+                        ui.horizontal(|ui| {
+                            draw_header_identity_controls(ui, plan, char_id, name_width, dirty);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    draw_delete_controls(
+                                        ui,
+                                        char_id,
+                                        view_state,
+                                        &mut delete_confirmed,
                                     );
-                                    if resp.changed() {
-                                        *dirty = true;
-                                    }
-                                }
-                            });
-
-                        let (star_label, star_color) = if plan.is_five_star {
-                            ("5★", theme::rarity_color(StarRarity::Five))
-                        } else {
-                            ("4★", theme::rarity_color(StarRarity::Four))
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(star_label).strong().color(star_color),
-                                )
-                                .stroke(Stroke::new(1.0, star_color)),
-                            )
-                            .clicked()
-                        {
-                            plan.is_five_star = !plan.is_five_star;
-                            *dirty = true;
-                        }
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if view_state.delete_confirm_id == Some(char_id) {
-                                if ui.button("Cancel").clicked() {
-                                    view_state.delete_confirm_id = None;
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("Confirm")
-                                                .strong()
-                                                .color(Color32::WHITE),
-                                        )
-                                        .fill(theme::STATUS_DANGER),
-                                    )
-                                    .clicked()
-                                {
-                                    delete_confirmed = true;
-                                }
-                            } else if ui
-                                .button(egui::RichText::new("Delete").color(theme::STATUS_DANGER))
-                                .clicked()
-                            {
-                                view_state.delete_confirm_id = Some(char_id);
-                            }
+                                },
+                            );
                         });
-                    });
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            draw_header_identity_controls(ui, plan, char_id, name_width, dirty);
+                            draw_delete_controls(ui, char_id, view_state, &mut delete_confirmed);
+                        });
+                    }
 
                     ui.add_space(8.0);
 
@@ -419,6 +375,84 @@ fn draw_header_band(
     delete_confirmed
 }
 
+fn draw_header_identity_controls(
+    ui: &mut egui::Ui,
+    plan: &mut CharacterPlan,
+    char_id: u64,
+    name_width: f32,
+    dirty: &mut bool,
+) {
+    let name_edit = egui::TextEdit::singleline(&mut plan.name)
+        .desired_width(name_width)
+        .font(egui::FontId::proportional(17.0));
+    if ui.add(name_edit).changed() {
+        *dirty = true;
+    }
+
+    let elem_color = theme::element_color(plan.element);
+    egui::ComboBox::from_id_salt(("element_combo", char_id))
+        .selected_text(egui::RichText::new(plan.element.label()).color(elem_color))
+        .show_ui(ui, |ui| {
+            for elem in Element::ALL {
+                let resp = ui.selectable_value(
+                    &mut plan.element,
+                    elem,
+                    egui::RichText::new(elem.label()).color(theme::element_color(elem)),
+                );
+                if resp.changed() {
+                    *dirty = true;
+                }
+            }
+        });
+
+    let (star_label, star_color) = if plan.is_five_star {
+        ("5★", theme::rarity_color(StarRarity::Five))
+    } else {
+        ("4★", theme::rarity_color(StarRarity::Four))
+    };
+    if ui
+        .add(
+            egui::Button::new(egui::RichText::new(star_label).strong().color(star_color))
+                .stroke(Stroke::new(1.0, star_color)),
+        )
+        .clicked()
+    {
+        plan.is_five_star = !plan.is_five_star;
+        *dirty = true;
+    }
+}
+
+fn draw_delete_controls(
+    ui: &mut egui::Ui,
+    char_id: u64,
+    view_state: &mut DetailViewState,
+    delete_confirmed: &mut bool,
+) {
+    if view_state.delete_confirm_id == Some(char_id) {
+        if ui.button("Cancel").clicked() {
+            view_state.delete_confirm_id = None;
+        }
+        if ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new("Confirm")
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(theme::STATUS_DANGER),
+            )
+            .clicked()
+        {
+            *delete_confirmed = true;
+        }
+    } else if ui
+        .button(egui::RichText::new("Delete").color(theme::STATUS_DANGER))
+        .clicked()
+    {
+        view_state.delete_confirm_id = Some(char_id);
+    }
+}
+
 fn draw_targets_strip(ui: &mut egui::Ui, plan: &mut CharacterPlan, dirty: &mut bool) {
     let char_id = plan.id;
     egui::Frame::new()
@@ -427,6 +461,7 @@ fn draw_targets_strip(ui: &mut egui::Ui, plan: &mut CharacterPlan, dirty: &mut b
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new("Level")
@@ -590,17 +625,31 @@ fn draw_filter_bar(ui: &mut egui::Ui, filter: &mut MaterialFilter) {
                 *filter = mode;
             }
         }
+    });
+}
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(
-                    "Click customizable icons to add a photo • Right-click to clear",
+fn draw_photo_tip_banner(ui: &mut egui::Ui) {
+    egui::Frame::new()
+        .fill(theme::BG_SURFACE)
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(0xD8, 0xB4, 0x6A, 85),
+        ))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(
+                        "Tip: Click any item icon without a picture (or the character portrait) to add your own photo, or drag & drop an image onto it. Right-click an image to clear it.",
+                    )
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
                 )
-                .size(11.5)
-                .color(theme::TEXT_MUTED),
+                .wrap(),
             );
         });
-    });
 }
 
 struct GroupCardParams<'a> {
@@ -641,6 +690,7 @@ fn draw_group_card(
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 if let Some(fixed_name) = group.id.fixed_display_name(element) {
                     ui.label(
@@ -772,6 +822,15 @@ struct TierRowParams<'a> {
     drop_target: DropTarget,
 }
 
+struct SlotImageCtx<'a> {
+    images: &'a mut ImageCache,
+    storage: &'a AppStorage,
+    hovered_drop_target: &'a mut Option<DropTarget>,
+    active_drop_target: Option<DropTarget>,
+    dirty: &'a mut bool,
+    last_error: &'a mut Option<String>,
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Tier row coordinates icon drop target, quantity input, steppers, and craft readout"
@@ -796,139 +855,202 @@ fn draw_tier_row(
         drop_target,
     } = params;
 
-    ui.horizontal(|ui| {
-        let fallback = rarity_fallback_label(slot.rarity);
-        let is_fixed = group_id.is_fixed();
-        let builtin_icon = BuiltinIcon::for_fixed_slot(group_id, element, slot_idx);
-        let outcome = draw_material_icon_button(
-            ui,
-            images,
-            storage,
-            &MaterialIconDisplay {
-                rarity: slot.rarity,
-                fallback_label: fallback,
-                builtin_icon,
-                filename: if is_fixed {
-                    None
-                } else {
-                    slot.image_file.as_deref()
-                },
-                size: 38.0,
-                interactive: !is_fixed,
-                drop_highlighted: !is_fixed && active_drop_target == Some(drop_target),
-                fixed_tooltip: if is_fixed {
-                    Some("Fixed Genshin icon")
-                } else {
-                    None
-                },
-            },
-        );
-        if !is_fixed {
-            if outcome.is_hovered {
-                *hovered_drop_target = Some(drop_target);
-            }
-            apply_image_action(
-                &mut slot.image_file,
-                outcome.action,
-                storage,
-                images,
-                dirty,
-                last_error,
+    let mut media = SlotImageCtx {
+        images,
+        storage,
+        hovered_drop_target,
+        active_drop_target,
+        dirty,
+        last_error,
+    };
+
+    if ui.available_width() < 640.0 {
+        ui.horizontal(|ui| {
+            draw_tier_icon_and_label(
+                ui,
+                group_id,
+                element,
+                slot_idx,
+                slot,
+                drop_target,
+                &mut media,
             );
-        }
-
-        ui.add_sized(
-            [135.0, 22.0],
-            egui::Label::new(
-                egui::RichText::new(&slot.label)
-                    .size(13.0)
-                    .color(theme::TEXT_PRIMARY),
-            )
-            .truncate(),
-        );
-
-        let speed = if group_id == MaterialGroupId::Mora {
-            1_000.0
-        } else {
-            1.0
-        };
-        if ui
-            .add(
-                egui::DragValue::new(&mut slot.owned)
-                    .range(0..=99_999_999)
-                    .speed(speed),
-            )
-            .changed()
-        {
-            *dirty = true;
-        }
-
-        draw_steppers(ui, group_id, &mut slot.owned, dirty);
-
-        if ui
-            .small_button("✓")
-            .on_hover_text("Set owned to exact needed")
-            .clicked()
-        {
-            slot.owned = need;
-            *dirty = true;
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(status) = tier_status {
-                let (craft_text, craft_color) = if status.is_satisfied {
-                    if status.crafted_from_below > 0 {
-                        (
-                            format!("+{} crafted", format_number(status.crafted_from_below)),
-                            theme::STATUS_CRAFT,
-                        )
-                    } else {
-                        ("OK".to_owned(), theme::STATUS_DONE)
-                    }
-                } else if status.crafted_from_below > 0 {
-                    (
-                        format!(
-                            "+{} craft, -{} short",
-                            format_number(status.crafted_from_below),
-                            format_number(status.shortfall)
-                        ),
-                        theme::STATUS_WARN,
-                    )
-                } else {
-                    (
-                        format!("-{} short", format_number(status.shortfall)),
-                        theme::TEXT_MUTED,
-                    )
-                };
-
-                ui.add_sized(
-                    [115.0, 18.0],
-                    egui::Label::new(
-                        egui::RichText::new(craft_text)
-                            .size(11.5)
-                            .color(craft_color),
-                    ),
-                );
-            }
-
-            let count_color = if tier_status.is_some_and(|t| t.is_satisfied) {
-                theme::STATUS_DONE
-            } else {
-                theme::TEXT_PRIMARY
-            };
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} / {}",
-                    format_number(slot.owned),
-                    format_number(need)
-                ))
-                .size(12.5)
-                .strong()
-                .color(count_color),
-            );
+            draw_tier_readout(ui, slot.owned, need, tier_status);
         });
-    });
+        ui.horizontal(|ui| {
+            ui.add_space(46.0);
+            draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty);
+        });
+    } else {
+        ui.horizontal(|ui| {
+            draw_tier_icon_and_label(
+                ui,
+                group_id,
+                element,
+                slot_idx,
+                slot,
+                drop_target,
+                &mut media,
+            );
+            draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty);
+            draw_tier_readout(ui, slot.owned, need, tier_status);
+        });
+    }
     ui.add_space(2.0);
+}
+
+fn draw_tier_icon_and_label(
+    ui: &mut egui::Ui,
+    group_id: MaterialGroupId,
+    element: Element,
+    slot_idx: usize,
+    slot: &mut crate::domain::model::MaterialSlot,
+    drop_target: DropTarget,
+    media: &mut SlotImageCtx<'_>,
+) {
+    let fallback = rarity_fallback_label(slot.rarity);
+    let is_fixed = group_id.is_fixed();
+    let builtin_icon = BuiltinIcon::for_fixed_slot(group_id, element, slot_idx);
+    let outcome = draw_material_icon_button(
+        ui,
+        media.images,
+        media.storage,
+        &MaterialIconDisplay {
+            rarity: slot.rarity,
+            fallback_label: fallback,
+            builtin_icon,
+            filename: if is_fixed {
+                None
+            } else {
+                slot.image_file.as_deref()
+            },
+            size: 38.0,
+            interactive: !is_fixed,
+            drop_highlighted: !is_fixed && media.active_drop_target == Some(drop_target),
+            fixed_tooltip: if is_fixed {
+                Some("Fixed Genshin icon")
+            } else {
+                None
+            },
+        },
+    );
+    if !is_fixed {
+        if outcome.is_hovered {
+            *media.hovered_drop_target = Some(drop_target);
+        }
+        apply_image_action(
+            &mut slot.image_file,
+            outcome.action,
+            media.storage,
+            media.images,
+            media.dirty,
+            media.last_error,
+        );
+    }
+
+    ui.allocate_ui_with_layout(
+        egui::vec2(130.0, 24.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&slot.label)
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            );
+        },
+    );
+}
+
+fn draw_tier_controls(
+    ui: &mut egui::Ui,
+    group_id: MaterialGroupId,
+    owned: &mut u32,
+    need: u32,
+    dirty: &mut bool,
+) {
+    let speed = if group_id == MaterialGroupId::Mora {
+        1_000.0
+    } else {
+        1.0
+    };
+    if ui
+        .add(
+            egui::DragValue::new(owned)
+                .range(0..=99_999_999)
+                .speed(speed),
+        )
+        .changed()
+    {
+        *dirty = true;
+    }
+
+    draw_steppers(ui, group_id, owned, dirty);
+
+    if ui
+        .small_button("✓")
+        .on_hover_text("Set owned to exact needed")
+        .clicked()
+    {
+        *owned = need;
+        *dirty = true;
+    }
+}
+
+fn draw_tier_readout(ui: &mut egui::Ui, owned: u32, need: u32, tier_status: Option<TierStatus>) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if let Some(status) = tier_status {
+            let (craft_text, craft_color) = if status.is_satisfied {
+                if status.crafted_from_below > 0 {
+                    (
+                        format!("+{} crafted", format_number(status.crafted_from_below)),
+                        theme::STATUS_CRAFT,
+                    )
+                } else {
+                    ("OK".to_owned(), theme::STATUS_DONE)
+                }
+            } else if status.crafted_from_below > 0 {
+                (
+                    format!(
+                        "+{} craft, -{} short",
+                        format_number(status.crafted_from_below),
+                        format_number(status.shortfall)
+                    ),
+                    theme::STATUS_WARN,
+                )
+            } else {
+                (
+                    format!("-{} short", format_number(status.shortfall)),
+                    theme::TEXT_MUTED,
+                )
+            };
+
+            ui.label(
+                egui::RichText::new(craft_text)
+                    .size(11.5)
+                    .color(craft_color),
+            );
+            ui.add_space(10.0);
+        }
+
+        let count_color = if tier_status.is_some_and(|t| t.is_satisfied) {
+            theme::STATUS_DONE
+        } else {
+            theme::TEXT_PRIMARY
+        };
+        ui.label(
+            egui::RichText::new(format!(
+                "{} / {}",
+                format_number(owned),
+                format_number(need)
+            ))
+            .size(12.5)
+            .strong()
+            .color(count_color),
+        );
+    });
 }
 
 fn draw_steppers(ui: &mut egui::Ui, group_id: MaterialGroupId, owned: &mut u32, dirty: &mut bool) {

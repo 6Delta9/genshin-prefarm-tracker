@@ -21,6 +21,7 @@ enum CachedImage {
 pub struct ImageCache {
     entries: HashMap<String, CachedImage>,
     builtins: HashMap<BuiltinIcon, CachedImage>,
+    app_icon: Option<CachedImage>,
 }
 
 impl ImageCache {
@@ -57,6 +58,26 @@ impl ImageCache {
                 None => CachedImage::Failed,
             }
         }) {
+            CachedImage::Loaded(handle) => Some(handle),
+            CachedImage::Failed => None,
+        }
+    }
+
+    /// Returns a cached application icon texture or decodes it from embedded PNG bytes.
+    pub fn get_or_load_app_icon(&mut self, ctx: &egui::Context) -> Option<&TextureHandle> {
+        let cached = self.app_icon.get_or_insert_with(|| {
+            let bytes = crate::ui::builtin_icons::APP_ICON_PNG;
+            if bytes.is_empty() {
+                return CachedImage::Failed;
+            }
+            match image::load_from_memory(bytes) {
+                Ok(img) => {
+                    CachedImage::Loaded(dynamic_image_to_texture(ctx, "app_icon".to_owned(), &img))
+                }
+                Err(_) => CachedImage::Failed,
+            }
+        });
+        match cached {
             CachedImage::Loaded(handle) => Some(handle),
             CachedImage::Failed => None,
         }
@@ -281,8 +302,42 @@ fn draw_slot_box(
 
     if let Some(tex_id) = texture_id {
         let inner = rect.shrink(2.0);
-        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        ui.painter().image(tex_id, inner, uv, Color32::WHITE);
+        let inner_radius = CornerRadius::same(params.radius.nw.saturating_sub(1));
+        egui::Image::from_texture((tex_id, inner.size()))
+            .corner_radius(inner_radius)
+            .paint_at(ui, inner);
+    } else if params.interactive {
+        if params.size >= 60.0 {
+            ui.painter().text(
+                rect.center() - egui::vec2(0.0, 8.0),
+                egui::Align2::CENTER_CENTER,
+                params.placeholder_text,
+                egui::FontId::proportional(params.font_size),
+                params.accent_color,
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 18.0),
+                egui::Align2::CENTER_CENTER,
+                "+ photo",
+                egui::FontId::proportional(10.5),
+                theme::TEXT_SECONDARY,
+            );
+        } else {
+            ui.painter().text(
+                rect.center() - egui::vec2(0.0, 6.0),
+                egui::Align2::CENTER_CENTER,
+                params.placeholder_text,
+                egui::FontId::proportional(params.font_size),
+                params.accent_color,
+            );
+            ui.painter().text(
+                rect.center() + egui::vec2(0.0, 9.0),
+                egui::Align2::CENTER_CENTER,
+                "+ add",
+                egui::FontId::proportional(9.5),
+                theme::ACCENT_GOLD,
+            );
+        }
     } else {
         ui.painter().text(
             rect.center(),
