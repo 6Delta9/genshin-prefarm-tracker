@@ -1,9 +1,15 @@
-# Genshin Pre-Farm & Resource Tracker
+<p align="center">
+  <img src="assets/app_icon.png" alt="Genshin Pre-Farm & Resource Tracker Icon" width="96" />
+</p>
 
-![Rust](https://img.shields.io/badge/Built%20with-Rust%20%2B%20egui-d8b46a?style=flat-square)
-![Release](https://img.shields.io/github/v/release/6Delta9/genshin-prefarm-tracker?style=flat-square&color=52ba86)
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64-5caee2?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-9aa6bd?style=flat-square)
+<h1 align="center">Genshin Pre-Farm & Resource Tracker</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Built%20with-Rust%20%2B%20egui-d8b46a?style=flat-square" alt="Rust" />
+  <img src="https://img.shields.io/github/v/release/6Delta9/genshin-prefarm-tracker?style=flat-square&color=52ba86" alt="Release" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64-5caee2?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/License-MIT-9aa6bd?style=flat-square" alt="License" />
+</p>
 
 A lightweight, fast, 100% offline desktop pre-farm & ascension calculator for **Genshin Impact** — built for planning upcoming, unreleased, or wishlist characters without spreadsheets or websites.
 
