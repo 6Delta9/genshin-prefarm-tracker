@@ -1,0 +1,8 @@
+/target
+/.agents
+/AGENTS.md
+/release-dist
+/data
+*.zip
+.DS_Store
+Thumbs.db
