@@ -22,7 +22,7 @@ Starts completely empty: add only the characters you care about, set your level 
 ## Download (Windows — No Rust Required)
 
 1. Open the [**Latest Release**](https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest).
-2. Download `Genshin-Prefarm-Tracker-v0.3.0-windows-x64.zip`.
+2. Download `Genshin-Prefarm-Tracker-v0.4.0-windows-x64.zip`.
 3. Extract the folder and double-click `genshin-tracker.exe`.
 
 ---
@@ -65,9 +65,10 @@ cargo test --all-features
 
 Your roster, counts, and imported photos are saved automatically on your computer:
 
-- **Windows:** `%LOCALAPPDATA%\genshin-tracker\GenshinTracker\data\`
+- **Windows:** `%USERPROFILE%\Documents\Genshin Tracker\`
   - `tracker_state.json` (character roster & resource counts)
   - `images\` (cropped `384×512` 3:4 portrait PNGs for characters and `384×384` PNGs for material icons)
+  - *(Upgrading from `v0.1`–`v0.3`? Any existing save in `%LOCALAPPDATA%` is copied to `Documents\Genshin Tracker\` automatically on first launch.)*
 
 ---
 

@@ -88,7 +88,7 @@ pub fn draw_sidebar_panel(
                 });
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                draw_footer(ui, last_error);
+                draw_footer(ui, storage, last_error);
             });
         });
 
@@ -229,7 +229,7 @@ fn draw_roster_list(
     state.selected_id = next_selected;
 }
 
-fn draw_footer(ui: &mut egui::Ui, last_error: Option<&str>) {
+fn draw_footer(ui: &mut egui::Ui, storage: &AppStorage, last_error: Option<&str>) {
     ui.separator();
     if let Some(err) = last_error {
         ui.add(
@@ -241,10 +241,25 @@ fn draw_footer(ui: &mut egui::Ui, last_error: Option<&str>) {
             .truncate(),
         );
     } else {
-        ui.label(
-            egui::RichText::new("Saved locally")
-                .size(11.5)
-                .color(theme::TEXT_MUTED),
+        let resp = ui.add(
+            egui::Button::new(
+                egui::RichText::new("Saved in Documents/Genshin Tracker")
+                    .size(11.5)
+                    .color(theme::TEXT_MUTED),
+            )
+            .frame(false),
         );
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp
+            .on_hover_text(format!(
+                "Click to open save folder:\n{}",
+                storage.data_dir().display()
+            ))
+            .clicked()
+        {
+            storage.open_data_dir();
+        }
     }
 }

@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use directories::ProjectDirs;
+use directories::{ProjectDirs, UserDirs};
 use image::ImageFormat;
 use image::imageops::FilterType;
 
@@ -40,15 +40,27 @@ pub struct AppStorage {
 }
 
 impl AppStorage {
-    /// Creates storage rooted at the platform-appropriate local app data directory,
-    /// falling back to `"data"` if no project directory can be determined.
+    /// Creates storage rooted at `Documents/Genshin Tracker` (falling back to the local app
+    /// data directory or `"data"`), and non-destructively migrates any legacy `%LOCALAPPDATA%`
+    /// save if the Documents folder has no saved state yet.
     #[must_use]
     pub fn default_location() -> Self {
-        let root = ProjectDirs::from("com", "genshin-tracker", "GenshinTracker").map_or_else(
-            || PathBuf::from("data"),
-            |proj| proj.data_local_dir().to_path_buf(),
-        );
-        Self::with_root(root)
+        let legacy_root = ProjectDirs::from("com", "genshin-tracker", "GenshinTracker")
+            .map(|proj| proj.data_local_dir().to_path_buf());
+        let documents_root = UserDirs::new()
+            .and_then(|dirs| dirs.document_dir().map(|doc| doc.join("Genshin Tracker")));
+
+        let root = documents_root
+            .or_else(|| legacy_root.clone())
+            .unwrap_or_else(|| PathBuf::from("data"));
+
+        let storage = Self::with_root(root);
+        if let Some(legacy_dir) = legacy_root
+            && legacy_dir != storage.data_dir
+        {
+            storage.migrate_from_legacy_dir(&legacy_dir);
+        }
+        storage
     }
 
     /// Creates storage rooted at `root`, storing images in `root/images`.
@@ -212,6 +224,56 @@ impl AppStorage {
         if let Some(path) = self.resolve_image_path(filename) {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    /// Non-destructively copies `tracker_state.json` and `images/*` from an older save folder
+    /// if the current data directory does not yet have a state file.
+    pub fn migrate_from_legacy_dir(&self, legacy_root: &Path) {
+        let dest_state = self.data_dir.join(STATE_FILE_NAME);
+        let src_state = legacy_root.join(STATE_FILE_NAME);
+        if dest_state.exists() || !src_state.exists() {
+            return;
+        }
+
+        if std::fs::create_dir_all(&self.data_dir).is_err() {
+            return;
+        }
+        let _ = std::fs::copy(&src_state, &dest_state);
+
+        let src_images = legacy_root.join("images");
+        if src_images.is_dir()
+            && std::fs::create_dir_all(&self.images_dir).is_ok()
+            && let Ok(entries) = std::fs::read_dir(&src_images)
+        {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && let Some(name) = path.file_name()
+                {
+                    let dest_img = self.images_dir.join(name);
+                    if !dest_img.exists() {
+                        let _ = std::fs::copy(&path, &dest_img);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ensures the save folder exists and opens it in the OS file explorer.
+    pub fn open_data_dir(&self) {
+        let _ = std::fs::create_dir_all(&self.data_dir);
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("explorer")
+            .arg(&self.data_dir)
+            .spawn();
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open")
+            .arg(&self.data_dir)
+            .spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let _ = std::process::Command::new("xdg-open")
+            .arg(&self.data_dir)
+            .spawn();
     }
 }
 
@@ -424,5 +486,61 @@ mod tests {
             panic!("failed to reopen tall portrait PNG");
         };
         assert_eq!((tall_out.width(), tall_out.height()), (384, 512));
+    }
+
+    #[test]
+    fn migrate_from_legacy_dir_copies_when_dest_empty_and_never_overwrites() {
+        let legacy_guard = TempDirGuard::new("migrate_legacy");
+        let dest_guard = TempDirGuard::new("migrate_dest");
+
+        let legacy_storage = AppStorage::with_root(legacy_guard.path.clone());
+        let mut legacy_state = TrackerState::default();
+        legacy_state.add_character(
+            "Skirk".to_owned(),
+            crate::domain::model::Element::Cryo,
+            true,
+        );
+        if let Err(err) = legacy_storage.save_state(&legacy_state) {
+            panic!("failed to save legacy state: {err}");
+        }
+
+        let src_img = legacy_guard.path.join("src.png");
+        let rgba = RgbaImage::from_pixel(64, 64, Rgba([50, 120, 200, 255]));
+        if let Err(err) = rgba.save_with_format(&src_img, ImageFormat::Png) {
+            panic!("failed to write legacy png: {err}");
+        }
+        let Ok(img_name) = legacy_storage.import_image(&src_img) else {
+            panic!("failed to import legacy png");
+        };
+
+        let dest_storage = AppStorage::with_root(dest_guard.path.clone());
+        dest_storage.migrate_from_legacy_dir(&legacy_guard.path);
+
+        let Ok(migrated) = dest_storage.load_state() else {
+            panic!("failed to load migrated state");
+        };
+        assert_eq!(migrated.characters.len(), 1);
+        assert_eq!(migrated.characters[0].name, "Skirk");
+        let Some(migrated_img) = dest_storage.resolve_image_path(&img_name) else {
+            panic!("expected migrated image path to resolve");
+        };
+        assert!(migrated_img.exists());
+
+        // Now modify destination state and ensure a second migration never overwrites it.
+        let mut new_state = migrated;
+        new_state.add_character(
+            "Dainsleif".to_owned(),
+            crate::domain::model::Element::Unknown,
+            true,
+        );
+        if let Err(err) = dest_storage.save_state(&new_state) {
+            panic!("failed to save updated dest state: {err}");
+        }
+
+        dest_storage.migrate_from_legacy_dir(&legacy_guard.path);
+        let Ok(after_second) = dest_storage.load_state() else {
+            panic!("failed to reload dest state");
+        };
+        assert_eq!(after_second.characters.len(), 2);
     }
 }
