@@ -14,6 +14,8 @@ use crate::domain::model::TrackerState;
 const STATE_FILE_NAME: &str = "tracker_state.json";
 const STATE_TMP_NAME: &str = "tracker_state.json.tmp";
 const MAX_IMAGE_DIM: u32 = 384;
+const MAX_PORTRAIT_WIDTH: u32 = 384;
+const MAX_PORTRAIT_HEIGHT: u32 = 512;
 
 static IMAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -119,14 +121,9 @@ impl AppStorage {
     /// Returns [`StorageError::Io`] if creating `images/` fails, [`StorageError::Image`] if
     /// decoding or PNG encoding fails, or [`StorageError::EmptyImage`] if either dimension is zero.
     pub fn import_image(&self, source: &Path) -> Result<String, StorageError> {
-        std::fs::create_dir_all(&self.images_dir)?;
-
-        let img = image::open(source)?;
+        let img = open_non_empty_image(source)?;
         let width = img.width();
         let height = img.height();
-        if width == 0 || height == 0 {
-            return Err(StorageError::EmptyImage);
-        }
 
         let side = width.min(height);
         let x = (width - side) / 2;
@@ -139,10 +136,55 @@ impl AppStorage {
             cropped
         };
 
+        self.save_processed_image(&processed)
+    }
+
+    /// Decodes a local image, crops it to a 3:4 vertical portrait (with top bias for faces),
+    /// downscales to at most 384×512, saves it as a PNG under `images/`, and returns its relative
+    /// filename.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::Io`] if creating `images/` fails, [`StorageError::Image`] if
+    /// decoding or PNG encoding fails, or [`StorageError::EmptyImage`] if either dimension is zero.
+    pub fn import_portrait_image(&self, source: &Path) -> Result<String, StorageError> {
+        let img = open_non_empty_image(source)?;
+        let width = img.width();
+        let height = img.height();
+
+        let cropped = match (width * 4).cmp(&(height * 3)) {
+            std::cmp::Ordering::Greater => {
+                let target_w = ((height * 3) / 4).max(1);
+                let x = (width - target_w) / 2;
+                img.crop_imm(x, 0, target_w, height)
+            }
+            std::cmp::Ordering::Less => {
+                let target_h = ((width * 4) / 3).max(1);
+                let y = (height - target_h) / 5;
+                img.crop_imm(0, y, width, target_h)
+            }
+            std::cmp::Ordering::Equal => img,
+        };
+
+        let processed =
+            if cropped.width() > MAX_PORTRAIT_WIDTH || cropped.height() > MAX_PORTRAIT_HEIGHT {
+                cropped.resize_exact(
+                    MAX_PORTRAIT_WIDTH,
+                    MAX_PORTRAIT_HEIGHT,
+                    FilterType::Lanczos3,
+                )
+            } else {
+                cropped
+            };
+
+        self.save_processed_image(&processed)
+    }
+
+    fn save_processed_image(&self, img: &image::DynamicImage) -> Result<String, StorageError> {
+        std::fs::create_dir_all(&self.images_dir)?;
         let filename = next_image_filename();
         let dest = self.images_dir.join(&filename);
-        processed.save_with_format(&dest, ImageFormat::Png)?;
-
+        img.save_with_format(&dest, ImageFormat::Png)?;
         Ok(filename)
     }
 
@@ -171,6 +213,14 @@ impl AppStorage {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+fn open_non_empty_image(source: &Path) -> Result<image::DynamicImage, StorageError> {
+    let img = image::open(source)?;
+    if img.width() == 0 || img.height() == 0 {
+        return Err(StorageError::EmptyImage);
+    }
+    Ok(img)
 }
 
 fn next_image_filename() -> String {
@@ -334,5 +384,45 @@ mod tests {
             valid,
             Some(temp.path.join("images").join("img_12345_0.png"))
         );
+    }
+
+    #[test]
+    fn import_portrait_image_crops_to_three_by_four_and_caps_at_384x512() {
+        let temp = TempDirGuard::new("import_portrait");
+        let storage = AppStorage::with_root(temp.path.clone());
+
+        // 1. Wide image (800x400) -> 300x400 (exact 3:4, no upscaling).
+        let wide_src = temp.path.join("wide.png");
+        let wide_img = RgbaImage::from_pixel(800, 400, Rgba([100, 140, 220, 255]));
+        if let Err(err) = wide_img.save_with_format(&wide_src, ImageFormat::Png) {
+            panic!("failed to write wide PNG: {err}");
+        }
+        let Ok(wide_name) = storage.import_portrait_image(&wide_src) else {
+            panic!("expected wide portrait import to succeed");
+        };
+        let Some(wide_path) = storage.resolve_image_path(&wide_name) else {
+            panic!("expected wide portrait filename to resolve");
+        };
+        let Ok(wide_out) = image::open(&wide_path) else {
+            panic!("failed to reopen wide portrait PNG");
+        };
+        assert_eq!((wide_out.width(), wide_out.height()), (300, 400));
+
+        // 2. Tall large image (600x1200) -> 600x800 -> downscaled to 384x512.
+        let tall_src = temp.path.join("tall.png");
+        let tall_img = RgbaImage::from_pixel(600, 1200, Rgba([220, 140, 100, 255]));
+        if let Err(err) = tall_img.save_with_format(&tall_src, ImageFormat::Png) {
+            panic!("failed to write tall PNG: {err}");
+        }
+        let Ok(tall_name) = storage.import_portrait_image(&tall_src) else {
+            panic!("expected tall portrait import to succeed");
+        };
+        let Some(tall_path) = storage.resolve_image_path(&tall_name) else {
+            panic!("expected tall portrait filename to resolve");
+        };
+        let Ok(tall_out) = image::open(&tall_path) else {
+            panic!("failed to reopen tall portrait PNG");
+        };
+        assert_eq!((tall_out.width(), tall_out.height()), (384, 512));
     }
 }

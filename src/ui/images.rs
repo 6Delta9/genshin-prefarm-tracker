@@ -158,7 +158,7 @@ pub struct AvatarDisplay<'a> {
     pub name: &'a str,
     pub element: Element,
     pub filename: Option<&'a str>,
-    pub size: f32,
+    pub size: egui::Vec2,
     pub interactive: bool,
     pub drop_highlighted: bool,
 }
@@ -192,8 +192,8 @@ pub fn draw_avatar_or_placeholder(
 ) -> ImageSlotOutcome {
     let monogram = avatar_monogram(spec.name);
     let accent = theme::element_color(spec.element);
-    let radius = CornerRadius::same(if spec.size >= 60.0 { 10 } else { 8 });
-    let font_size = if spec.size >= 60.0 { 24.0 } else { 14.0 };
+    let radius = CornerRadius::same(if spec.size.y >= 80.0 { 10 } else { 7 });
+    let font_size = if spec.size.y >= 80.0 { 28.0 } else { 14.0 };
 
     draw_slot_box(
         ui,
@@ -209,6 +209,7 @@ pub fn draw_avatar_or_placeholder(
             font_size,
             interactive: spec.interactive,
             drop_highlighted: spec.drop_highlighted,
+            top_bias: true,
             fixed_tooltip: None,
         },
     )
@@ -231,11 +232,12 @@ pub fn draw_material_icon_button(
             filename: spec.filename,
             placeholder_text: spec.fallback_label,
             accent_color: accent,
-            size: spec.size,
+            size: egui::vec2(spec.size, spec.size),
             radius: CornerRadius::same(7),
             font_size: 11.0,
             interactive: spec.interactive,
             drop_highlighted: spec.drop_highlighted,
+            top_bias: false,
             fixed_tooltip: spec.fixed_tooltip,
         },
     )
@@ -247,11 +249,12 @@ struct SlotBoxParams<'a> {
     filename: Option<&'a str>,
     placeholder_text: &'a str,
     accent_color: Color32,
-    size: f32,
+    size: egui::Vec2,
     radius: CornerRadius,
     font_size: f32,
     interactive: bool,
     drop_highlighted: bool,
+    top_bias: bool,
     fixed_tooltip: Option<&'a str>,
 }
 
@@ -266,7 +269,7 @@ fn draw_slot_box(
     } else {
         egui::Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(params.size, params.size), sense);
+    let (rect, response) = ui.allocate_exact_size(params.size, sense);
     let is_hovered = response.hovered() || ui.rect_contains_pointer(rect);
     let drop_highlighted = params.interactive && params.drop_highlighted;
 
@@ -285,41 +288,43 @@ fn draw_slot_box(
 
     ui.painter().rect_filled(rect, params.radius, bg);
 
-    let texture_id = params
+    let texture_info = params
         .builtin_icon
         .and_then(|icon| {
             cache
                 .get_or_load_builtin(ui.ctx(), icon)
-                .map(TextureHandle::id)
+                .map(|handle| (handle.id(), handle.resolution_vec2()))
         })
         .or_else(|| {
             params.filename.and_then(|name| {
                 cache
                     .get_or_load(ui.ctx(), storage, name)
-                    .map(TextureHandle::id)
+                    .map(|handle| (handle.id(), handle.resolution_vec2()))
             })
         });
 
-    if let Some(tex_id) = texture_id {
+    if let Some((tex_id, tex_size)) = texture_info {
         let inner = rect.shrink(2.0);
         let inner_radius = CornerRadius::same(params.radius.nw.saturating_sub(1));
+        let uv = compute_cover_uv(tex_size, inner.size(), params.top_bias);
         egui::Image::from_texture((tex_id, inner.size()))
+            .uv(uv)
             .corner_radius(inner_radius)
             .paint_at(ui, inner);
     } else if params.interactive {
-        if params.size >= 60.0 {
+        if params.size.y >= 80.0 {
             ui.painter().text(
-                rect.center() - egui::vec2(0.0, 8.0),
+                rect.center() - egui::vec2(0.0, 10.0),
                 egui::Align2::CENTER_CENTER,
                 params.placeholder_text,
                 egui::FontId::proportional(params.font_size),
                 params.accent_color,
             );
             ui.painter().text(
-                rect.center() + egui::vec2(0.0, 18.0),
+                rect.center() + egui::vec2(0.0, 22.0),
                 egui::Align2::CENTER_CENTER,
                 "+ photo",
-                egui::FontId::proportional(10.5),
+                egui::FontId::proportional(11.0),
                 theme::TEXT_SECONDARY,
             );
         } else {
@@ -381,6 +386,30 @@ fn draw_slot_box(
     }
 
     ImageSlotOutcome { action, is_hovered }
+}
+
+fn compute_cover_uv(tex_size: egui::Vec2, box_size: egui::Vec2, top_bias: bool) -> egui::Rect {
+    if tex_size.x <= 0.0 || tex_size.y <= 0.0 || box_size.x <= 0.0 || box_size.y <= 0.0 {
+        return egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    }
+
+    let tex_aspect = tex_size.x / tex_size.y;
+    let box_aspect = box_size.x / box_size.y;
+
+    if (tex_aspect - box_aspect).abs() < 0.001 {
+        return egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    }
+
+    if tex_aspect > box_aspect {
+        let frac = (box_aspect / tex_aspect).clamp(0.01, 1.0);
+        let margin = (1.0 - frac) * 0.5;
+        egui::Rect::from_min_max(egui::pos2(margin, 0.0), egui::pos2(1.0 - margin, 1.0))
+    } else {
+        let frac = (tex_aspect / box_aspect).clamp(0.01, 1.0);
+        let extra = 1.0 - frac;
+        let top = extra * if top_bias { 0.2 } else { 0.5 };
+        egui::Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(1.0, top + frac))
+    }
 }
 
 fn avatar_monogram(name: &str) -> String {

@@ -142,7 +142,7 @@ fn draw_roster_list(
                             name: &character.name,
                             element: character.element,
                             filename: character.portrait_file.as_deref(),
-                            size: 40.0,
+                            size: egui::vec2(36.0, 48.0),
                             interactive: false,
                             drop_highlighted: false,
                         },

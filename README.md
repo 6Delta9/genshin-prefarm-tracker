@@ -22,7 +22,7 @@ Starts completely empty: add only the characters you care about, set your level 
 ## Download (Windows — No Rust Required)
 
 1. Open the [**Latest Release**](https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest).
-2. Download `Genshin-Prefarm-Tracker-v0.2.0-windows-x64.zip`.
+2. Download `Genshin-Prefarm-Tracker-v0.3.0-windows-x64.zip`.
 3. Extract the folder and double-click `genshin-tracker.exe`.
 
 ---
@@ -39,7 +39,7 @@ Starts completely empty: add only the characters you care about, set your level 
   - **Fixed official icons & names (baked into the `.exe`):** **Elemental Gems** (auto-matched to your character's Element: *Agnidus Agate*, *Varunada Lazurite*, *Vayuda Turquoise*, *Vajrada Amethyst*, *Nagadus Emerald*, *Shivada Jade*, *Prithiva Topaz*), **Hero's Wit**, **Crown of Insight**, and **Mora**.
   - **Customizable character-specific slots:** **World Boss Material**, **Local Specialty**, **Common Enemy Drops**, **Talent Books**, and **Weekly Boss Material** let you rename the group and click or drag-and-drop any local `PNG`/`JPG`/`WebP`/`BMP` photo via clear visual `+` photo cues (right-click to clear).
 - **Native Desktop Polish:**
-  - Bundled custom application `.exe` and window/taskbar icon plus crisp HiDPI `384×384` thumbnail scaling.
+  - Bundled custom application `.exe` and window/taskbar icon plus large 3:4 (`384×512`) character portrait cards and crisp `384×384` material thumbnails.
 - **100% Offline & Private:**
   Zero internet requests, zero telemetry, zero accounts. Everything saves atomically to your local machine.
 
@@ -67,7 +67,7 @@ Your roster, counts, and imported photos are saved automatically on your compute
 
 - **Windows:** `%LOCALAPPDATA%\genshin-tracker\GenshinTracker\data\`
   - `tracker_state.json` (character roster & resource counts)
-  - `images\` (cropped `384×384` PNG copies of your custom photos)
+  - `images\` (cropped `384×512` 3:4 portrait PNGs for characters and `384×384` PNGs for material icons)
 
 ---
 

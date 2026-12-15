@@ -124,7 +124,7 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool
                     draw_filter_bar(ui, &mut ctx.view_state.filter);
                     ui.add_space(6.0);
                     draw_photo_tip_banner(ui);
-                    ui.add_space(8.0);
+                    ui.add_space(16.0);
 
                     let req = plan.requirements();
                     let char_id = plan.id;
@@ -166,7 +166,7 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool
                             ctx.dirty,
                             ctx.last_error,
                         );
-                        ui.add_space(8.0);
+                        ui.add_space(16.0);
                     }
 
                     if !any_shown {
@@ -219,7 +219,7 @@ fn draw_empty_state(ui: &mut egui::Ui) -> bool {
                             .strong()
                             .color(theme::TEXT_PRIMARY),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(16.0);
                     ui.label(
                         egui::RichText::new(
                             "Add a character to calculate exact Genshin Impact ascension, EXP, \
@@ -279,7 +279,7 @@ fn draw_header_band(
                         name: &plan.name,
                         element: plan.element,
                         filename: plan.portrait_file.as_deref(),
-                        size: 84.0,
+                        size: egui::vec2(114.0, 152.0),
                         interactive: true,
                         drop_highlighted: active_drop_target == Some(portrait_target),
                     },
@@ -290,13 +290,14 @@ fn draw_header_band(
                 apply_image_action(
                     &mut plan.portrait_file,
                     outcome.action,
+                    true,
                     storage,
                     images,
                     dirty,
                     last_error,
                 );
 
-                ui.add_space(8.0);
+                ui.add_space(12.0);
 
                 ui.vertical(|ui| {
                     let row_width = ui.available_width();
@@ -323,7 +324,7 @@ fn draw_header_band(
                         });
                     }
 
-                    ui.add_space(8.0);
+                    ui.add_space(16.0);
 
                     let farmable_pct = format!(
                         "{:.0}%",
@@ -360,7 +361,7 @@ fn draw_header_band(
                         7.0,
                     );
 
-                    ui.add_space(4.0);
+                    ui.add_space(8.0);
 
                     ui.label(
                         egui::RichText::new(format!("Overall Total: {total_pct}"))
@@ -941,6 +942,7 @@ fn draw_tier_icon_and_label(
         apply_image_action(
             &mut slot.image_file,
             outcome.action,
+            false,
             media.storage,
             media.images,
             media.dirty,
@@ -1090,6 +1092,7 @@ const fn rarity_fallback_label(rarity: StarRarity) -> &'static str {
 fn apply_image_action(
     slot_file: &mut Option<String>,
     action: ImageSlotAction,
+    is_portrait: bool,
     storage: &AppStorage,
     images: &mut ImageCache,
     dirty: &mut bool,
@@ -1097,19 +1100,26 @@ fn apply_image_action(
 ) {
     match action {
         ImageSlotAction::None => {}
-        ImageSlotAction::Picked(path) => match storage.import_image(&path) {
-            Ok(new_filename) => {
-                if let Some(old) = slot_file.replace(new_filename) {
-                    images.evict(&old);
-                    storage.delete_image_if_exists(&old);
+        ImageSlotAction::Picked(path) => {
+            let result = if is_portrait {
+                storage.import_portrait_image(&path)
+            } else {
+                storage.import_image(&path)
+            };
+            match result {
+                Ok(new_filename) => {
+                    if let Some(old) = slot_file.replace(new_filename) {
+                        images.evict(&old);
+                        storage.delete_image_if_exists(&old);
+                    }
+                    *dirty = true;
+                    *last_error = None;
                 }
-                *dirty = true;
-                *last_error = None;
+                Err(err) => {
+                    *last_error = Some(err.to_string());
+                }
             }
-            Err(err) => {
-                *last_error = Some(err.to_string());
-            }
-        },
+        }
         ImageSlotAction::Cleared => {
             if let Some(old) = slot_file.take() {
                 images.evict(&old);

@@ -106,7 +106,12 @@ impl TrackerApp {
             return;
         };
 
-        match self.storage.import_image(&path) {
+        let import_result = match target {
+            DropTarget::CharacterPortrait(_) => self.storage.import_portrait_image(&path),
+            DropTarget::MaterialSlot { .. } => self.storage.import_image(&path),
+        };
+
+        match import_result {
             Ok(new_filename) => {
                 self.assign_dropped_image(target, new_filename);
                 self.dirty = true;
@@ -303,7 +308,7 @@ impl TrackerApp {
                 self.add_modal.is_five_star,
             );
             if let Some(src_path) = self.add_modal.portrait_source.take() {
-                match self.storage.import_image(&src_path) {
+                match self.storage.import_portrait_image(&src_path) {
                     Ok(filename) => {
                         if let Some(plan) = self.state.characters.iter_mut().find(|c| c.id == id) {
                             plan.portrait_file = Some(filename);
