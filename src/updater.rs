@@ -103,6 +103,15 @@ pub struct ReleaseInfo {
     pub sha256sums_url: Option<String>,
 }
 
+/// Event returned by [`UpdateManager::poll`] when a background task completes a transition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollOutcome {
+    None,
+    UpdateAvailable,
+    UpToDate(String),
+    Error { silent: bool },
+}
+
 /// Live state displayed by the Settings → Updates card and the update prompt modal.
 #[derive(Debug, Clone, Default)]
 pub enum UpdateStatus {
@@ -235,23 +244,26 @@ impl UpdateManager {
 
     /// Polls any pending worker events without blocking the UI thread.
     ///
-    /// Returns `true` when a newly discovered update became available this frame.
-    pub fn poll(&mut self) -> bool {
+    /// Returns a [`PollOutcome`] when a background check finishes with a notable result.
+    pub fn poll(&mut self) -> PollOutcome {
         let Some(rx) = self.rx.as_ref() else {
-            return false;
+            return PollOutcome::None;
         };
-        let mut newly_available = false;
+        let mut outcome = PollOutcome::None;
         let mut finished = false;
 
         while let Ok(event) = rx.try_recv() {
             match event {
                 WorkerEvent::UpToDate(version) => {
-                    self.status = UpdateStatus::UpToDate { version };
+                    self.status = UpdateStatus::UpToDate {
+                        version: version.clone(),
+                    };
+                    outcome = PollOutcome::UpToDate(version);
                     finished = true;
                 }
                 WorkerEvent::Available(release) => {
                     self.status = UpdateStatus::Available(release);
-                    newly_available = true;
+                    outcome = PollOutcome::UpdateAvailable;
                     finished = true;
                 }
                 WorkerEvent::DownloadProgress {
@@ -280,6 +292,7 @@ impl UpdateManager {
                 }
                 WorkerEvent::Error { message, silent } => {
                     self.status = UpdateStatus::Error { message, silent };
+                    outcome = PollOutcome::Error { silent };
                     finished = true;
                 }
             }
@@ -288,7 +301,7 @@ impl UpdateManager {
         if finished {
             self.rx = None;
         }
-        newly_available
+        outcome
     }
 
     /// Replaces the current status with a non-silent error (for example if installer launch fails).
@@ -656,7 +669,7 @@ tasklist /FI \"PID eq %GT_PID%\" /NH 2>NUL | findstr /R \"\\<%GT_PID%\\>\" >NUL\
 if not errorlevel 1 (\r\n\
   set /a TRIES+=1\r\n\
   if %TRIES% GEQ 30 goto done\r\n\
-  timeout /t 1 /nobreak >NUL\r\n\
+  ping -n 2 127.0.0.1 >NUL\r\n\
   goto wait_exit\r\n\
 )\r\n\
 set \"COPY_TRIES=0\"\r\n\
@@ -670,7 +683,7 @@ if errorlevel 1 (\r\n\
     if exist \"%GT_BAK%\" move /Y \"%GT_BAK%\" \"%GT_DST%\" >NUL 2>&1\r\n\
     goto done\r\n\
   )\r\n\
-  timeout /t 1 /nobreak >NUL\r\n\
+  ping -n 2 127.0.0.1 >NUL\r\n\
   goto do_copy\r\n\
 )\r\n\
 if exist \"%GT_BAK%\" del /F /Q \"%GT_BAK%\" >NUL 2>&1\r\n\
@@ -841,5 +854,55 @@ mod tests {
             agent.config().tls_config().provider(),
             ureq::tls::TlsProvider::NativeTls
         );
+    }
+
+    #[test]
+    fn poll_reports_available_up_to_date_and_error_outcomes() {
+        let sample_release = ReleaseInfo {
+            tag_name: "v0.8.0".to_owned(),
+            version: SemVer {
+                major: 0,
+                minor: 8,
+                patch: 0,
+            },
+            name: "v0.8.0".to_owned(),
+            body: "Changelog".to_owned(),
+            html_url: GITHUB_REPO_URL.to_owned(),
+            exe_asset_name: Some("Genshin-Tracker-v0.8.0-windows-x64.exe".to_owned()),
+            exe_download_url: Some("https://example.com/update.exe".to_owned()),
+            exe_size: 1024,
+            sha256sums_url: Some("https://example.com/SHA256SUMS.txt".to_owned()),
+        };
+
+        let mut mgr = UpdateManager::default();
+        assert_eq!(mgr.poll(), PollOutcome::None);
+
+        let (tx, rx) = mpsc::channel();
+        mgr.rx = Some(rx);
+        assert!(tx.send(WorkerEvent::Available(sample_release)).is_ok());
+        assert_eq!(mgr.poll(), PollOutcome::UpdateAvailable);
+        assert!(matches!(mgr.status, UpdateStatus::Available(_)));
+        assert!(mgr.rx.is_none());
+
+        let (tx, rx) = mpsc::channel();
+        mgr.rx = Some(rx);
+        assert!(tx.send(WorkerEvent::UpToDate("0.7.1".to_owned())).is_ok());
+        assert_eq!(mgr.poll(), PollOutcome::UpToDate("0.7.1".to_owned()));
+        assert!(matches!(mgr.status, UpdateStatus::UpToDate { .. }));
+
+        let (tx, rx) = mpsc::channel();
+        mgr.rx = Some(rx);
+        assert!(
+            tx.send(WorkerEvent::Error {
+                message: "offline".to_owned(),
+                silent: true,
+            })
+            .is_ok()
+        );
+        assert_eq!(mgr.poll(), PollOutcome::Error { silent: true });
+        assert!(matches!(
+            mgr.status,
+            UpdateStatus::Error { silent: true, .. }
+        ));
     }
 }

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v0.7.1-d4a957?style=for-the-badge" alt="Release v0.7.1" />
+    <img src="https://img.shields.io/badge/Release-v0.8.0-d4a957?style=for-the-badge" alt="Release v0.8.0" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-1f6feb?style=for-the-badge" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20egui-ce422b?style=for-the-badge" alt="Built with Rust and egui" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest"><strong>Download Windows .exe (v0.7.1)</strong></a>
+  <a href="https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest"><strong>Download Windows .exe (v0.8.0)</strong></a>
   &nbsp;•&nbsp;
   <a href="#screenshot-gallery">Screenshots</a>
   &nbsp;•&nbsp;
@@ -50,15 +50,15 @@ Instead of juggling spreadsheets and browser tabs before a banner arrives, **Gen
 
 No Rust, Cargo, or installer wizard is required.
 
-1. Open the [**Latest Release (`v0.7.1`)**](https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest).
-2. Download **`Genshin-Tracker-v0.7.1-windows-x64.exe`** (single self-contained executable — all artwork, icons, and catalog data are embedded inside).
+1. Open the [**Latest Release (`v0.8.0`)**](https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest).
+2. Download **`Genshin-Tracker-v0.8.0-windows-x64.exe`** (single self-contained executable — all artwork, icons, and catalog data are embedded inside).
 3. *(Optional)* Download **`SHA256SUMS.txt`** to verify integrity:
    ```powershell
-   Get-FileHash .\Genshin-Tracker-v0.7.1-windows-x64.exe -Algorithm SHA256
+   Get-FileHash .\Genshin-Tracker-v0.8.0-windows-x64.exe -Algorithm SHA256
    ```
 4. Double-click the `.exe` to launch. Your progress saves automatically to `Documents\Genshin Tracker\`.
 
-> **Upgrading from an older version (`v0.4.0`–`v0.7.0`)?** Simply replace your old `.exe` with the new one (or click **Update Now** from `v0.7.0`). Your existing `tracker_state.json`, portraits, custom images, and preferences migrate automatically without data loss.
+> **Upgrading from an older version (`v0.4.0`–`v0.7.1`)?** Simply replace your old `.exe` with the new one (or click **Update Now** from `v0.7.x`). Your existing `tracker_state.json`, portraits, custom images, and preferences migrate automatically without data loss.
 
 ---
 

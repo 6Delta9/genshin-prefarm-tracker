@@ -20,7 +20,7 @@ use crate::domain::model::TrackerState;
 use crate::storage::AppStorage;
 use crate::ui::images::{DropTarget, ImageCache, open_external_url};
 use crate::updater::{
-    UpdateManager, UpdateStatus, default_staging_dir, format_bytes,
+    CURRENT_VERSION, PollOutcome, UpdateManager, UpdateStatus, default_staging_dir, format_bytes,
     launch_windows_installer_and_exit,
 };
 
@@ -44,7 +44,6 @@ pub struct TrackerApp {
     appearance_modal: modals::ProfileAppearanceModal,
     profile_modal: modals::ProfileManagerModal,
     updater: UpdateManager,
-    startup_update_checked: bool,
     update_prompt_dismissed: bool,
     update_notes_expanded: bool,
     toast: Option<(String, f64)>,
@@ -63,6 +62,10 @@ impl TrackerApp {
             Ok(loaded) => (loaded, None),
             Err(err) => (TrackerState::default(), Some(err.to_string())),
         };
+        let mut updater = UpdateManager::default();
+        if state.auto_check_updates {
+            updater.check_now(&cc.egui_ctx, true);
+        }
 
         Self {
             storage,
@@ -79,8 +82,7 @@ impl TrackerApp {
             avatar_modal: modals::ProfileAvatarPickerModal::default(),
             appearance_modal: modals::ProfileAppearanceModal::default(),
             profile_modal: modals::ProfileManagerModal::default(),
-            updater: UpdateManager::default(),
-            startup_update_checked: false,
+            updater,
             update_prompt_dismissed: false,
             update_notes_expanded: false,
             toast: None,
@@ -219,14 +221,18 @@ impl eframe::App for TrackerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.images.begin_frame();
 
-        if !self.startup_update_checked {
-            self.startup_update_checked = true;
-            if self.state.auto_check_updates {
-                self.updater.check_now(ui.ctx(), true);
+        match self.updater.poll() {
+            PollOutcome::UpdateAvailable | PollOutcome::Error { silent: false } => {
+                self.update_prompt_dismissed = false;
             }
+            PollOutcome::UpToDate(version) => {
+                self.show_toast_for(ui.ctx(), format!("Up to date (v{version})"), 2.8);
+            }
+            PollOutcome::Error { silent: true } | PollOutcome::None => {}
         }
-        if self.updater.poll() {
-            self.update_prompt_dismissed = false;
+        if self.updater.is_busy() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(120));
         }
         if let UpdateStatus::ReadyToInstall { staged_exe, .. } = &self.updater.status {
             let staged_path = staged_exe.clone();
@@ -506,157 +512,229 @@ fn draw_update_prompt_modal(
     dismissed: &mut bool,
     notes_expanded: &mut bool,
 ) {
-    if *dismissed {
+    // Non-intrusive startup checking status pill in the bottom-right corner.
+    if matches!(updater.status, UpdateStatus::Checking { .. }) {
+        egui::Area::new(egui::Id::unique("update_checking_status_pill"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -20.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(theme::GLASS_MODAL)
+                    .stroke(Stroke::new(1.0, theme::HAIRLINE_GOLD))
+                    .corner_radius(CornerRadius::same(18))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new("Checking for updates...")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                        });
+                    });
+            });
         return;
     }
-    let show = matches!(
+
+    let in_progress = matches!(
         updater.status,
-        UpdateStatus::Available(_)
-            | UpdateStatus::Downloading { .. }
-            | UpdateStatus::Verifying { .. }
+        UpdateStatus::Downloading { .. } | UpdateStatus::Verifying { .. }
     );
-    if !show {
+    if *dismissed && !in_progress {
         return;
     }
+
+    let window_title = match &updater.status {
+        UpdateStatus::Available(_) => "Update Available",
+        UpdateStatus::Downloading { .. } | UpdateStatus::Verifying { .. } => {
+            "Updating Genshin Resource Tracker"
+        }
+        UpdateStatus::Error { silent: false, .. } => "Update Failed",
+        _ => return,
+    };
 
     let mut start_release = None;
-    let mut remind_later = false;
+    let mut retry_check = false;
+    let mut close_prompt = false;
 
-    egui::Area::new(egui::Id::unique("update_available_toast_card"))
+    egui::Window::new(window_title)
+        .id(egui::Id::unique("startup_update_dialog"))
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -20.0))
-        .show(ctx, |ui| {
+        .collapsible(false)
+        .resizable(false)
+        .fade_in(false)
+        .fade_out(false)
+        .default_width(440.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(
             egui::Frame::new()
                 .fill(theme::GLASS_MODAL)
                 .stroke(Stroke::new(1.2, theme::HAIRLINE_GOLD))
                 .corner_radius(CornerRadius::same(14))
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_width(360.0);
-                    match &updater.status {
-                        UpdateStatus::Available(info) => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("Update Ready: v{}", info.version))
-                                        .size(15.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                );
-                                if info.exe_size > 0 {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                egui::RichText::new(format_bytes(info.exe_size))
-                                                    .size(11.5)
-                                                    .color(theme::TEXT_MUTED),
-                                            );
-                                        },
-                                    );
-                                }
-                            });
-                            ui.add_space(4.0);
+                .inner_margin(egui::Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(404.0);
+            match &updater.status {
+                UpdateStatus::Available(info) => {
+                    ui.horizontal_wrapped(|ui| {
+                        theme::draw_pill_badge(
+                            ui,
+                            &format!("v{CURRENT_VERSION}"),
+                            theme::TEXT_SECONDARY,
+                        );
+                        ui.label(
+                            egui::RichText::new("→")
+                                .size(13.0)
+                                .strong()
+                                .color(theme::ACCENT_GOLD),
+                        );
+                        theme::draw_pill_badge(
+                            ui,
+                            &format!("v{}", info.version),
+                            theme::STATUS_DONE,
+                        );
+                        if info.exe_size > 0 {
                             ui.label(
-                                egui::RichText::new(
-                                    "Your saved profiles and data in Documents\\Genshin Tracker stay completely untouched.",
-                                )
-                                .size(12.0)
-                                .color(theme::TEXT_SECONDARY),
+                                egui::RichText::new(format_bytes(info.exe_size))
+                                    .size(11.5)
+                                    .color(theme::TEXT_MUTED),
                             );
-                            if *notes_expanded && !info.body.trim().is_empty() {
-                                ui.add_space(8.0);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "A new stable version is ready. Your saved profiles and data in Documents\\Genshin Tracker stay completely untouched.",
+                        )
+                        .size(12.5)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    if *notes_expanded && !info.body.trim().is_empty() {
+                        ui.add_space(10.0);
+                        egui::Frame::new()
+                            .fill(theme::GLASS_INPUT)
+                            .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
                                 egui::ScrollArea::vertical()
                                     .id_salt("update_prompt_notes_scroll")
-                                    .max_height(140.0)
+                                    .max_height(160.0)
                                     .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
                                         ui.label(
                                             egui::RichText::new(info.body.trim())
                                                 .size(11.5)
                                                 .color(theme::TEXT_SECONDARY),
                                         );
                                     });
-                            }
-                            ui.add_space(10.0);
-                            ui.horizontal_wrapped(|ui| {
-                                if cfg!(target_os = "windows")
-                                    && info.exe_download_url.is_some()
-                                    && ui.add(theme::gold_button("Update Now")).clicked()
-                                {
-                                    start_release = Some(info.clone());
-                                } else if ui.add(theme::gold_button("Open Release")).clicked() {
-                                    open_external_url(&info.html_url);
-                                }
-                                let notes_btn = if *notes_expanded {
-                                    "Hide Notes"
-                                } else {
-                                    "View Release Notes"
-                                };
-                                if ui.add(theme::subtle_button(notes_btn)).clicked() {
-                                    *notes_expanded = !*notes_expanded;
-                                }
-                                if ui.add(theme::subtle_button("Remind Me Later")).clicked() {
-                                    remind_later = true;
-                                }
                             });
-                        }
-                        UpdateStatus::Downloading {
-                            release,
-                            downloaded,
-                            total,
-                        } => {
-                            #[expect(
-                                clippy::cast_precision_loss,
-                                reason = "Progress bar ratio does not require exact precision beyond 53 bits"
-                            )]
-                            let frac = if *total > 0 {
-                                (*downloaded as f32 / *total as f32).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            ui.label(
-                                egui::RichText::new(format!("Downloading v{}...", release.version))
-                                    .size(14.0)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            );
-                            ui.add_space(6.0);
-                            theme::draw_progress_bar(ui, frac, theme::ACCENT_GOLD, 8.0);
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} / {} ({:.0}%)",
-                                    format_bytes(*downloaded),
-                                    if *total > 0 {
-                                        format_bytes(*total)
-                                    } else {
-                                        "…".to_owned()
-                                    },
-                                    frac * 100.0
-                                ))
-                                .size(11.5)
-                                .color(theme::TEXT_SECONDARY),
-                            );
-                        }
-                        UpdateStatus::Verifying { release } => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Verifying v{} SHA-256...",
-                                        release.version
-                                    ))
-                                    .size(13.5)
-                                    .color(theme::TEXT_PRIMARY),
-                                );
-                            });
-                        }
-                        _ => {}
                     }
-                });
+                    ui.add_space(14.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if cfg!(target_os = "windows") && info.exe_download_url.is_some() {
+                            if ui.add(theme::gold_button("Update Now")).clicked() {
+                                start_release = Some(info.clone());
+                            }
+                        } else if ui.add(theme::gold_button("Open Release")).clicked() {
+                            open_external_url(&info.html_url);
+                        }
+                        let notes_btn = if *notes_expanded {
+                            "Hide Notes"
+                        } else {
+                            "View Release Notes"
+                        };
+                        if ui.add(theme::subtle_button(notes_btn)).clicked() {
+                            *notes_expanded = !*notes_expanded;
+                        }
+                        if ui.add(theme::subtle_button("Remind Me Later")).clicked() {
+                            close_prompt = true;
+                        }
+                    });
+                }
+                UpdateStatus::Downloading {
+                    release,
+                    downloaded,
+                    total,
+                } => {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "Progress bar ratio does not require exact precision beyond 53 bits"
+                    )]
+                    let frac = if *total > 0 {
+                        (*downloaded as f32 / *total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("Downloading v{}...", release.version))
+                            .size(14.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    ui.add_space(8.0);
+                    theme::draw_progress_bar(ui, frac, theme::ACCENT_GOLD, 8.0);
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} / {} ({:.0}%)",
+                            format_bytes(*downloaded),
+                            if *total > 0 {
+                                format_bytes(*total)
+                            } else {
+                                "…".to_owned()
+                            },
+                            frac * 100.0
+                        ))
+                        .size(12.0)
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                }
+                UpdateStatus::Verifying { release } => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Verifying v{} SHA-256 signature...",
+                                release.version
+                            ))
+                            .size(13.5)
+                            .color(theme::TEXT_PRIMARY),
+                        );
+                    });
+                }
+                UpdateStatus::Error {
+                    message,
+                    silent: false,
+                } => {
+                    ui.label(
+                        egui::RichText::new(message)
+                            .size(12.5)
+                            .color(theme::STATUS_DANGER),
+                    );
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::gold_button("Retry Check")).clicked() {
+                            retry_check = true;
+                        }
+                        if ui.add(theme::subtle_button("Close")).clicked() {
+                            close_prompt = true;
+                        }
+                    });
+                }
+                _ => {}
+            }
         });
 
-    if remind_later {
+    if close_prompt {
         *dismissed = true;
+    }
+    if retry_check {
+        updater.check_now(ctx, false);
     }
     if let Some(release) = start_release {
         updater.start_update(ctx, release, default_staging_dir());
