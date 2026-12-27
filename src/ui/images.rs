@@ -105,7 +105,15 @@ impl ImageCache {
         }
 
         evict_lru_if_full(&mut self.entries, MAX_LOCAL_TEXTURES, self.frame_tick);
-        let image = match load_texture_from_fanart(ctx, storage, filename) {
+        let loaded_handle =
+            if let Some(art) = crate::ui::builtin_icons::find_bundled_fanart(filename) {
+                image::load_from_memory(art.bytes)
+                    .ok()
+                    .map(|img| dynamic_image_to_texture(ctx, key.clone(), &img))
+            } else {
+                load_texture_from_fanart(ctx, storage, filename)
+            };
+        let image = match loaded_handle {
             Some(handle) => CachedImage::Loaded(handle),
             None => CachedImage::Failed,
         };

@@ -1522,10 +1522,11 @@ impl ProfileAvatarPickerModal {
             .frame(modal_frame())
             .show(ctx, |ui| {
                 // Dedicated Fan Art tab header.
+                let bundled_fanart = &crate::ui::builtin_icons::BUNDLED_FANART;
                 ui.horizontal(|ui| {
                     theme::draw_pill_badge(
                         ui,
-                        &format!("Fan Art ({})", 1 + fanart_files.len()),
+                        &format!("Fan Art ({})", 1 + bundled_fanart.len() + fanart_files.len()),
                         theme::ACCENT_GOLD,
                     );
                     ui.label(
@@ -1555,13 +1556,27 @@ impl ProfileAvatarPickerModal {
                                         None,
                                         true,
                                     ),
-                                    AvatarSelection::FanArt(name) => (
-                                        "Fan Art Portrait".to_owned(),
-                                        "Local Fan Art",
-                                        None,
-                                        Some(name.as_str()),
-                                        false,
-                                    ),
+                                    AvatarSelection::FanArt(name) => {
+                                        if let Some(art) =
+                                            crate::ui::builtin_icons::find_bundled_fanart(name)
+                                        {
+                                            (
+                                                art.label.to_owned(),
+                                                "Bundled Fan Art",
+                                                None,
+                                                Some(name.as_str()),
+                                                false,
+                                            )
+                                        } else {
+                                            (
+                                                "Fan Art Portrait".to_owned(),
+                                                "Local Fan Art",
+                                                None,
+                                                Some(name.as_str()),
+                                                false,
+                                            )
+                                        }
+                                    }
                                     AvatarSelection::CustomCurrent => (
                                         "Custom Upload".to_owned(),
                                         "Profile Image",
@@ -1628,7 +1643,7 @@ impl ProfileAvatarPickerModal {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(
-                        "Includes the bundled Twilight Lumine default artwork. Third-party internet fan art isn't pre-bundled without artist redistribution permission — add any fan art portraits you like using + Add Fan Art above.",
+                        "Includes the Twilight Lumine default + 14 bundled fan art portraits. Add more local portraits anytime using + Add Fan Art above.",
                     )
                     .size(11.0)
                     .color(theme::TEXT_MUTED),
@@ -1647,8 +1662,16 @@ impl ProfileAvatarPickerModal {
                 )]
                 let cols = raw_cols as usize;
 
-                let mut tiles: Vec<Option<String>> = Vec::with_capacity(1 + fanart_files.len());
+                let mut tiles: Vec<Option<String>> =
+                    Vec::with_capacity(1 + bundled_fanart.len() + fanart_files.len());
                 tiles.push(None); // Tile 0: bundled default profile.jpg
+                for art in bundled_fanart {
+                    tiles.push(Some(format!(
+                        "{}{}",
+                        crate::ui::builtin_icons::BUNDLED_FANART_PREFIX,
+                        art.id
+                    )));
+                }
                 for name in &fanart_files {
                     tiles.push(Some(name.clone()));
                 }
@@ -1743,9 +1766,17 @@ impl ProfileAvatarPickerModal {
                                     if resp.hovered() {
                                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
-                                    let tip = match tile {
-                                        None => "Twilight Lumine (Default built-in artwork)".to_owned(),
-                                        Some(name) => {
+                                    let bundled_art = tile.as_deref().and_then(
+                                        crate::ui::builtin_icons::find_bundled_fanart,
+                                    );
+                                    let tip = match (tile, bundled_art) {
+                                        (None, _) => {
+                                            "Twilight Lumine (Default built-in artwork)".to_owned()
+                                        }
+                                        (Some(_), Some(art)) => {
+                                            format!("{} — Bundled Fan Art", art.label)
+                                        }
+                                        (Some(name), None) => {
                                             format!("{name}\nRight-click to remove from gallery")
                                         }
                                     };
@@ -1755,7 +1786,9 @@ impl ProfileAvatarPickerModal {
                                             Some(name) => AvatarSelection::FanArt(name.clone()),
                                         };
                                     }
-                                    if let Some(name) = tile {
+                                    if let Some(name) = tile
+                                        && bundled_art.is_none()
+                                    {
                                         resp.context_menu(|ui| {
                                             if ui.button("Remove from Fan Art").clicked() {
                                                 delete_fanart = Some(name.clone());
@@ -1810,7 +1843,9 @@ impl ProfileAvatarPickerModal {
             }
         }
 
-        if let Some(name) = delete_fanart {
+        if let Some(name) = delete_fanart
+            && !name.starts_with(crate::ui::builtin_icons::BUNDLED_FANART_PREFIX)
+        {
             if state.is_fanart_referenced(&name) {
                 for p in &mut state.profiles {
                     if p.profile.avatar_fanart_file.as_deref() == Some(name.as_str()) {

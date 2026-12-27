@@ -298,8 +298,16 @@ fn draw_profile_settings_card(
                 }
                 if profile.avatar_file.is_some() {
                     theme::draw_pill_badge(ui, "Custom avatar", theme::STATUS_DONE);
-                } else if profile.avatar_fanart_file.is_some() {
-                    theme::draw_pill_badge(ui, "Fan Art portrait", theme::ACCENT_GOLD);
+                } else if let Some(fan_key) = profile.avatar_fanart_file.as_deref() {
+                    if let Some(art) = crate::ui::builtin_icons::find_bundled_fanart(fan_key) {
+                        theme::draw_pill_badge(
+                            ui,
+                            &format!("Fan Art: {}", art.label),
+                            theme::ACCENT_GOLD,
+                        );
+                    } else {
+                        theme::draw_pill_badge(ui, "Fan Art portrait", theme::ACCENT_GOLD);
+                    }
                 } else if let Some(cid) = profile.avatar_catalog_id.as_deref()
                     && let Some(entry) = embedded_catalog().find_character(cid)
                 {

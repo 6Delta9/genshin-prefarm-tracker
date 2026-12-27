@@ -23,7 +23,22 @@ image pack embedded into `genshin-tracker` at compile time. The desktop app make
 ## Profile Pictures & Fan Art Policy
 
 - **Default Profile Picture:** `assets/profile.jpg` (user-supplied local artwork bundled directly into the app).
-- **Fan Art Tab:** Does **not** pre-bundle third-party internet fan art without explicit artist redistribution permission, and does **not** label official portraits as fan art. Users can import their own fan-art images into the reusable offline **Fan Art Gallery** (`Documents\Genshin Tracker\fanart\`) directly inside the picker.
+- **Bundled Fan Art Avatars (`assets/avatars/`):** 14 user-supplied profile portraits (cropped square around faces and resized to `256x256` JPEG, total `388,028` bytes), bundled offline alongside `assets/profile.jpg` (15 total built-in avatars):
+  - `arlecchino_1.jpg` (Arlecchino I)
+  - `arlecchino_2.jpg` (Arlecchino II)
+  - `columbina.jpg` (Columbina)
+  - `flins.jpg` (Flins)
+  - `kazuha.jpg` (Kaedehara Kazuha)
+  - `nahida.jpg` (Nahida)
+  - `navia.jpg` (Navia)
+  - `nefer.jpg` (Nefer)
+  - `raiden.jpg` (Raiden Shogun)
+  - `scaramouche.jpg` (Wanderer)
+  - `shenhe.jpg` (Shenhe)
+  - `yoimiya_1.jpg` (Yoimiya I)
+  - `yoimiya_2.jpg` (Yoimiya II)
+  - `zhongli.jpg` (Zhongli)
+- **Local Gallery:** Users can also import additional portraits anytime into `Documents\Genshin Tracker\fanart\` using **+ Add Fan Art...** inside the picker.
 
 ## Rights & Trademark Notice
 

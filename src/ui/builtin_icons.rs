@@ -8,6 +8,98 @@ pub const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/app_icon.png");
 /// Embedded default profile picture bundled from `assets/profile.jpg`.
 pub const DEFAULT_PROFILE_AVATAR_JPG: &[u8] = include_bytes!("../../assets/profile.jpg");
 
+/// Key prefix stored in `UserProfile::avatar_fanart_file` for embedded Fan Art avatars.
+pub const BUNDLED_FANART_PREFIX: &str = "bundled:";
+
+/// Metadata and embedded bytes for one bundled Fan Art profile picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundledFanArt {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub bytes: &'static [u8],
+}
+
+/// All 14 bundled Fan Art profile pictures (`256×256` JPEG) displayed alongside the default avatar.
+pub const BUNDLED_FANART: [BundledFanArt; 14] = [
+    BundledFanArt {
+        id: "arlecchino_1",
+        label: "Arlecchino I",
+        bytes: include_bytes!("../../assets/avatars/arlecchino_1.jpg"),
+    },
+    BundledFanArt {
+        id: "arlecchino_2",
+        label: "Arlecchino II",
+        bytes: include_bytes!("../../assets/avatars/arlecchino_2.jpg"),
+    },
+    BundledFanArt {
+        id: "columbina",
+        label: "Columbina",
+        bytes: include_bytes!("../../assets/avatars/columbina.jpg"),
+    },
+    BundledFanArt {
+        id: "flins",
+        label: "Flins",
+        bytes: include_bytes!("../../assets/avatars/flins.jpg"),
+    },
+    BundledFanArt {
+        id: "kazuha",
+        label: "Kaedehara Kazuha",
+        bytes: include_bytes!("../../assets/avatars/kazuha.jpg"),
+    },
+    BundledFanArt {
+        id: "nahida",
+        label: "Nahida",
+        bytes: include_bytes!("../../assets/avatars/nahida.jpg"),
+    },
+    BundledFanArt {
+        id: "navia",
+        label: "Navia",
+        bytes: include_bytes!("../../assets/avatars/navia.jpg"),
+    },
+    BundledFanArt {
+        id: "nefer",
+        label: "Nefer",
+        bytes: include_bytes!("../../assets/avatars/nefer.jpg"),
+    },
+    BundledFanArt {
+        id: "raiden",
+        label: "Raiden Shogun",
+        bytes: include_bytes!("../../assets/avatars/raiden.jpg"),
+    },
+    BundledFanArt {
+        id: "scaramouche",
+        label: "Wanderer",
+        bytes: include_bytes!("../../assets/avatars/scaramouche.jpg"),
+    },
+    BundledFanArt {
+        id: "shenhe",
+        label: "Shenhe",
+        bytes: include_bytes!("../../assets/avatars/shenhe.jpg"),
+    },
+    BundledFanArt {
+        id: "yoimiya_1",
+        label: "Yoimiya I",
+        bytes: include_bytes!("../../assets/avatars/yoimiya_1.jpg"),
+    },
+    BundledFanArt {
+        id: "yoimiya_2",
+        label: "Yoimiya II",
+        bytes: include_bytes!("../../assets/avatars/yoimiya_2.jpg"),
+    },
+    BundledFanArt {
+        id: "zhongli",
+        label: "Zhongli",
+        bytes: include_bytes!("../../assets/avatars/zhongli.jpg"),
+    },
+];
+
+/// Looks up a bundled Fan Art portrait by its `"bundled:<id>"` storage key.
+#[must_use]
+pub fn find_bundled_fanart(key: &str) -> Option<&'static BundledFanArt> {
+    let id = key.strip_prefix(BUNDLED_FANART_PREFIX)?;
+    BUNDLED_FANART.iter().find(|art| art.id == id)
+}
+
 /// Decodes [`APP_ICON_PNG`] into [`egui::IconData`] for the native window and taskbar.
 #[must_use]
 pub fn load_window_icon() -> Option<egui::IconData> {
@@ -241,5 +333,29 @@ mod tests {
             panic!("expected DEFAULT_PROFILE_AVATAR_JPG to decode");
         };
         assert_eq!((img.width(), img.height()), (1000, 1000));
+    }
+
+    #[test]
+    fn all_bundled_fanart_avatars_decode_cleanly() {
+        let mut seen = std::collections::HashSet::new();
+        for art in BUNDLED_FANART {
+            assert!(
+                seen.insert(art.id),
+                "duplicate bundled fanart id: {}",
+                art.id
+            );
+            let key = format!("{BUNDLED_FANART_PREFIX}{}", art.id);
+            assert!(find_bundled_fanart(&key).is_some());
+            let Ok(img) = image::load_from_memory(art.bytes) else {
+                panic!("failed to decode bundled fanart {}", art.id);
+            };
+            assert_eq!(
+                (img.width(), img.height()),
+                (256, 256),
+                "unexpected size for {}",
+                art.id
+            );
+        }
+        assert_eq!(find_bundled_fanart("fan_123.png"), None);
     }
 }

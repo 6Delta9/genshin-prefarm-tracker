@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v0.7.0-d4a957?style=for-the-badge" alt="Release v0.7.0" />
+    <img src="https://img.shields.io/badge/Release-v0.7.1-d4a957?style=for-the-badge" alt="Release v0.7.1" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-1f6feb?style=for-the-badge" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20egui-ce422b?style=for-the-badge" alt="Built with Rust and egui" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest"><strong>Download Windows .exe (v0.7.0)</strong></a>
+  <a href="https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest"><strong>Download Windows .exe (v0.7.1)</strong></a>
   &nbsp;•&nbsp;
   <a href="#screenshot-gallery">Screenshots</a>
   &nbsp;•&nbsp;
@@ -50,15 +50,15 @@ Instead of juggling spreadsheets and browser tabs before a banner arrives, **Gen
 
 No Rust, Cargo, or installer wizard is required.
 
-1. Open the [**Latest Release (`v0.7.0`)**](https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest).
-2. Download **`Genshin-Tracker-v0.7.0-windows-x64.exe`** (single self-contained executable — all artwork, icons, and catalog data are embedded inside).
+1. Open the [**Latest Release (`v0.7.1`)**](https://github.com/6Delta9/genshin-prefarm-tracker/releases/latest).
+2. Download **`Genshin-Tracker-v0.7.1-windows-x64.exe`** (single self-contained executable — all artwork, icons, and catalog data are embedded inside).
 3. *(Optional)* Download **`SHA256SUMS.txt`** to verify integrity:
    ```powershell
-   Get-FileHash .\Genshin-Tracker-v0.7.0-windows-x64.exe -Algorithm SHA256
+   Get-FileHash .\Genshin-Tracker-v0.7.1-windows-x64.exe -Algorithm SHA256
    ```
 4. Double-click the `.exe` to launch. Your progress saves automatically to `Documents\Genshin Tracker\`.
 
-> **Upgrading from an older version (`v0.4.0`–`v0.6.0`)?** Simply replace your old `.exe` with the new one. Your existing `tracker_state.json`, portraits, custom images, and preferences migrate automatically without data loss.
+> **Upgrading from an older version (`v0.4.0`–`v0.7.0`)?** Simply replace your old `.exe` with the new one (or click **Update Now** from `v0.7.0`). Your existing `tracker_state.json`, portraits, custom images, and preferences migrate automatically without data loss.
 
 ---
 
@@ -85,7 +85,7 @@ If you are offline or GitHub is unreachable, the app shows a friendly status mes
 | **246-Weapon Progression** | Optionally assign any matching weapon to a character with an instant picker (no entrance animation lag), track Lv. 1→90 ascension materials, Weapon EXP, Mystic Enhancement Ores, and Mora. Unequipping preserves progress; equipped weapons flow into Shared Inventory with zero double counting. |
 | **Exact Material Math & Crafting** | Canonical Genshin leveling, ascension, and talent tables with **3:1 upward crafting** (never uncrafts downward), `Hidden / TBD` group toggles excluded from farmable progress, one-click **Copy Material Name** buttons, and a quick **Interactive Map** link. |
 | **Shared Inventory** | Aggregated view across all active (non-Built) characters and equipped weapons, with `Shortfall Only` toggle, category chips, search, and copy buttons. |
-| **Fan Art & Avatar Picker** | Dedicated **Fan Art** tab with larger **84×84** tiles, bundled **Twilight Lumine** default portrait (`assets/profile.jpg`), multi-file local import into `fanart/`, custom uploads, and right-click gallery removal. |
+| **Fan Art & Avatar Picker** | Dedicated **Fan Art** tab with larger **84×84** tiles, bundled **Twilight Lumine** default portrait (`assets/profile.jpg`) plus **14 bundled fan art portraits** (`assets/avatars/`), multi-file local import into `fanart/`, custom uploads, and right-click gallery removal. |
 | **Wallpaper & Appearance** | Pick custom images or use any character's artwork (`Set as Profile`) as Avatar, Banner, or Wallpaper with live preview, configurable **Blur Strength** (`1.0 px` default), **Brightness** (`90%` default), **Dark Overlay Opacity** (`35%` default), and **Reset Visuals / Reset All**. |
 | **Performance & Memory Hygiene** | Bounded LRU texture cache (`72` catalog / `40` local), per-frame decode budget (`6`/frame), viewport culling, resized `256×256` default avatar upload, and CPU wallpaper buffer release once uploaded to GPU. |
 
@@ -193,7 +193,7 @@ The release binary is produced at `target\release\genshin-tracker.exe`.
 
 - Full provenance, counts, and bundled asset details live in [`assets/PROVENANCE.md`](assets/PROVENANCE.md).
 - **Default Profile Avatar (`assets/profile.jpg`):** Bundled locally as the default avatar for new profiles (*Twilight Lumine*).
-- **Fan Art Gallery:** Because bulk third-party human-drawn Genshin Impact fan art is generally **All Rights Reserved** or non-redistributable (`CC BY-NC-ND`), third-party fan art is **not** pre-bundled without permission, and official character portraits are never labeled as fan art. You can add any fan-made portraits you like locally via **+ Add Fan Art...** in the picker, stored offline inside `Documents\Genshin Tracker\fanart\`.
+- **Fan Art Avatars (`assets/avatars/`):** 14 bundled square portraits (*Arlecchino I/II*, *Columbina*, *Flins*, *Kaedehara Kazuha*, *Nahida*, *Navia*, *Nefer*, *Raiden Shogun*, *Wanderer*, *Shenhe*, *Yoimiya I/II*, and *Zhongli*) alongside the default portrait (15 total). You can add more portraits anytime via **+ Add Fan Art...** in the picker, stored offline inside `Documents\Genshin Tracker\fanart\`.
 - **Official Game Assets:** Character names, weapon names, material icons, and character artwork belong to HoYoverse / COGNOSPHERE.
 - **Unofficial Fan Project:** Genshin Resource Tracker is an unofficial, non-commercial fan utility created by [6Delta9](https://github.com/6Delta9). It is not affiliated with, endorsed by, or sponsored by HoYoverse / COGNOSPHERE.
 
