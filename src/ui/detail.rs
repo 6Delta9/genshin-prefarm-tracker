@@ -1,20 +1,25 @@
 //! Main character detail view: header, level/talent targets, filters, and checklist.
 
-use egui::{Color32, CornerRadius, Stroke};
+use egui::{Color32, CornerRadius, Stroke, StrokeKind};
 
+use crate::domain::catalog::{WeaponType, embedded_catalog};
 use crate::domain::crafting::TierStatus;
 use crate::domain::genshin_tables::AscensionStage;
 use crate::domain::model::{
-    CharacterPlan, Element, MaterialGroup, MaterialGroupId, StarRarity, TalentTarget, TrackerState,
-    format_number,
+    ArtworkFraming, CharacterPlan, Element, MaterialGroup, MaterialGroupId, StarRarity,
+    TalentTarget, TrackerState, format_number,
 };
 use crate::storage::AppStorage;
 use crate::ui::builtin_icons::BuiltinIcon;
+use crate::ui::cards;
 use crate::ui::images::{
-    AvatarDisplay, DropTarget, ImageCache, ImageSlotAction, MaterialIconDisplay,
-    draw_avatar_or_placeholder, draw_material_icon_button,
+    DropTarget, ImageCache, ImageSlotAction, MaterialIconDisplay, draw_material_icon_button,
+    open_external_url, pick_image_file,
 };
 use crate::ui::theme;
+
+const INTERACTIVE_MAP_URL: &str = "https://act.hoyolab.com/ys/app/interactive-map/index.html";
+const MATERIAL_COL_WIDTH: f32 = 190.0;
 
 /// Checklist filter modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,10 +50,23 @@ impl MaterialFilter {
 }
 
 /// Ephemeral UI state for the detail view.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DetailViewState {
     pub filter: MaterialFilter,
     pub delete_confirm_id: Option<u64>,
+    pub weapon_expanded: bool,
+    pub framing_open_id: Option<u64>,
+}
+
+impl Default for DetailViewState {
+    fn default() -> Self {
+        Self {
+            filter: MaterialFilter::default(),
+            delete_confirm_id: None,
+            weapon_expanded: true,
+            framing_open_id: None,
+        }
+    }
 }
 
 /// Shared mutable references needed by the detail panel.
@@ -63,26 +81,59 @@ pub struct DetailContext<'a> {
     pub last_error: &'a mut Option<String>,
 }
 
-/// Renders the central detail panel and returns `true` if "+ Add Character" was clicked.
-pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool {
-    let mut open_add_modal = false;
+/// Actions requested by the detail panel.
+#[derive(Debug, Clone, Default)]
+pub struct DetailActions {
+    pub back_to_profile: bool,
+    pub open_character_library: bool,
+    pub open_settings: bool,
+    pub open_weapon_picker: bool,
+    pub set_as_profile_char_id: Option<String>,
+    pub copied_material_name: Option<String>,
+}
+
+/// Renders the central detail panel and returns requested navigation or modal actions.
+pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> DetailActions {
+    let mut actions = DetailActions::default();
 
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
-                .fill(theme::BG_BASE)
-                .inner_margin(egui::Margin::same(18)),
+                .fill(Color32::TRANSPARENT)
+                .inner_margin(egui::Margin::same(20)),
         )
         .show(ui, |ui| {
-            if ctx.state.characters.is_empty() {
-                open_add_modal = draw_empty_state(ui);
+            let selected_catalog_id = {
+                let profile = ctx.state.active_profile();
+                profile.selected_id.and_then(|sid| {
+                    profile
+                        .characters
+                        .iter()
+                        .find(|c| c.id == sid)
+                        .and_then(|c| c.catalog_id.clone())
+                })
+            };
+
+            draw_top_nav_bar(ui, selected_catalog_id.as_deref(), &mut actions);
+            ui.add_space(12.0);
+
+            let (is_empty, selected_id, plan_idx, assigned_weapon_id) = {
+                let profile = ctx.state.active_profile();
+                let sid = profile.selected_id;
+                let idx = sid.and_then(|id| profile.characters.iter().position(|c| c.id == id));
+                let wid = idx.and_then(|i| profile.characters[i].assigned_weapon_id.clone());
+                (profile.characters.is_empty(), sid, idx, wid)
+            };
+
+            if is_empty {
+                actions.open_character_library = draw_empty_state(ui);
                 return;
             }
 
-            let Some(selected_id) = ctx.state.selected_id else {
+            let Some(selected_id) = selected_id else {
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        egui::RichText::new("Select a character from the sidebar.")
+                        egui::RichText::new("Select a character from My Profile.")
                             .size(15.0)
                             .color(theme::TEXT_SECONDARY),
                     );
@@ -90,102 +141,143 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool
                 return;
             };
 
-            let Some(plan_idx) = ctx
-                .state
-                .characters
-                .iter()
-                .position(|c| c.id == selected_id)
-            else {
+            let Some(plan_idx) = plan_idx else {
                 return;
             };
 
+            // Migrate legacy v0.5 assigned weapon entries without a WeaponPlan seamlessly.
+            if let Some(wid) = assigned_weapon_id.as_deref()
+                && ctx.state.active_profile().weapon_plan(wid).is_none()
+                && let Some(weapon) = embedded_catalog().find_weapon(wid)
+            {
+                ctx.state
+                    .active_profile_mut()
+                    .ensure_weapon_plan_from_catalog(weapon);
+                *ctx.dirty = true;
+            }
+
             let mut delete_confirmed = false;
+            let mut pending_image_removals: Vec<String> = Vec::new();
+            let mut unequip_weapon = false;
 
             egui::ScrollArea::vertical()
-                .id_salt(("detail_scroll", selected_id))
+                .id_salt(("detail_scroll", ctx.state.active_profile_id, selected_id))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let plan = &mut ctx.state.characters[plan_idx];
-                    delete_confirmed = draw_header_band(
-                        ui,
-                        plan,
-                        ctx.images,
-                        ctx.storage,
-                        ctx.view_state,
-                        ctx.hovered_drop_target,
-                        ctx.active_drop_target,
-                        ctx.dirty,
-                        ctx.last_error,
-                    );
-
-                    ui.add_space(10.0);
-                    draw_targets_strip(ui, plan, ctx.dirty);
-                    ui.add_space(10.0);
-                    draw_filter_bar(ui, &mut ctx.view_state.filter);
-                    ui.add_space(6.0);
-                    draw_photo_tip_banner(ui);
-                    ui.add_space(16.0);
-
-                    let req = plan.requirements();
-                    let char_id = plan.id;
-                    let element = plan.element;
-                    let mut any_shown = false;
-
-                    for (group_idx, group) in plan.groups.iter_mut().enumerate() {
-                        let needed = CharacterPlan::needed_for_group(&req, group.id);
-                        if needed.iter().all(|&n| n == 0) {
-                            continue;
-                        }
-
-                        let eval = group.evaluate(&needed);
-                        let visible_by_filter = match ctx.view_state.filter {
-                            MaterialFilter::All => true,
-                            MaterialFilter::FarmableNow => !group.hidden,
-                            MaterialFilter::Remaining => !group.hidden && !eval.is_complete,
-                            MaterialFilter::HiddenTbd => group.hidden,
-                        };
-                        if !visible_by_filter {
-                            continue;
-                        }
-
-                        any_shown = true;
-                        draw_group_card(
+                    let (char_id, char_element, current_weapon_id) = {
+                        let plan = &mut ctx.state.active_profile_mut().characters[plan_idx];
+                        delete_confirmed = draw_header_band(
                             ui,
-                            GroupCardParams {
-                                char_id,
-                                element,
-                                group_idx,
-                                group,
-                                needed: &needed,
-                                eval: &eval,
-                            },
+                            plan,
                             ctx.images,
                             ctx.storage,
+                            ctx.view_state,
                             ctx.hovered_drop_target,
                             ctx.active_drop_target,
                             ctx.dirty,
                             ctx.last_error,
+                            &mut pending_image_removals,
                         );
-                        ui.add_space(16.0);
+                        (plan.id, plan.element, plan.assigned_weapon_id.clone())
+                    };
+
+                    ui.add_space(18.0);
+                    draw_section_label(ui, "ASSIGNED WEAPON");
+                    let wpn_outcome = draw_weapon_section(
+                        ui,
+                        ctx.state.active_profile_mut(),
+                        current_weapon_id.as_deref(),
+                        ctx.view_state,
+                        ctx.images,
+                        ctx.storage,
+                        ctx.dirty,
+                        ctx.last_error,
+                        &mut actions,
+                        &mut pending_image_removals,
+                    );
+                    if wpn_outcome {
+                        unequip_weapon = true;
                     }
 
-                    if !any_shown {
-                        egui::Frame::new()
-                            .fill(theme::BG_SURFACE)
-                            .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(16))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.label(
-                                    egui::RichText::new(
-                                        "No material groups match the current filter and targets.",
-                                    )
-                                    .color(theme::TEXT_SECONDARY),
-                                );
-                            });
+                    ui.add_space(18.0);
+                    draw_section_label(ui, "PROGRESSION TARGETS");
+                    {
+                        let plan = &mut ctx.state.active_profile_mut().characters[plan_idx];
+                        draw_targets_strip(ui, plan, ctx.dirty);
+                        ui.add_space(18.0);
+                        draw_section_label(ui, "REQUIRED MATERIALS");
+                        draw_filter_bar(ui, &mut ctx.view_state.filter);
+                        ui.add_space(10.0);
+
+                        let req = plan.requirements();
+                        let char_id_key = char_id.to_string();
+                        let mut any_shown = false;
+
+                        for (group_idx, group) in plan.groups.iter_mut().enumerate() {
+                            let needed = CharacterPlan::needed_for_group(&req, group.id);
+                            if needed.iter().all(|&n| n == 0) {
+                                continue;
+                            }
+
+                            let eval = group.evaluate(&needed);
+                            let visible_by_filter = match ctx.view_state.filter {
+                                MaterialFilter::All => true,
+                                MaterialFilter::FarmableNow => !group.hidden,
+                                MaterialFilter::Remaining => !group.hidden && !eval.is_complete,
+                                MaterialFilter::HiddenTbd => group.hidden,
+                            };
+                            if !visible_by_filter {
+                                continue;
+                            }
+
+                            any_shown = true;
+                            if let Some(copied) = draw_group_card(
+                                ui,
+                                GroupCardParams {
+                                    char_id,
+                                    id_prefix: ("chr", &char_id_key, group_idx),
+                                    element: char_element,
+                                    group_idx,
+                                    group,
+                                    needed: &needed,
+                                    eval: &eval,
+                                    allow_drop: true,
+                                },
+                                ctx.images,
+                                ctx.storage,
+                                ctx.hovered_drop_target,
+                                ctx.active_drop_target,
+                                ctx.dirty,
+                                ctx.last_error,
+                                &mut pending_image_removals,
+                            ) {
+                                actions.copied_material_name = Some(copied);
+                            }
+                            ui.add_space(16.0);
+                        }
+
+                        if !any_shown {
+                            egui::Frame::new()
+                                .fill(theme::GLASS_CARD)
+                                .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(egui::Margin::same(16))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "No material groups match the current filter and targets.",
+                                        )
+                                        .color(theme::TEXT_SECONDARY),
+                                    );
+                                });
+                        }
                     }
                 });
+
+            if unequip_weapon && ctx.state.active_profile_mut().unequip_weapon(selected_id) {
+                *ctx.dirty = true;
+            }
 
             if delete_confirmed {
                 delete_character_with_assets(
@@ -196,19 +288,64 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> bool
                     ctx.view_state,
                     ctx.dirty,
                 );
+                actions.back_to_profile = true;
+            }
+
+            for old in pending_image_removals {
+                ctx.images.evict(&old);
+                if !ctx.state.is_image_referenced(&old) {
+                    ctx.storage.delete_image_if_exists(&old);
+                }
             }
         });
 
-    open_add_modal
+    actions
+}
+
+fn draw_top_nav_bar(
+    ui: &mut egui::Ui,
+    selected_catalog_id: Option<&str>,
+    actions: &mut DetailActions,
+) {
+    ui.horizontal(|ui| {
+        if ui
+            .add(theme::subtle_button("← Back to My Profile"))
+            .clicked()
+        {
+            actions.back_to_profile = true;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(theme::subtle_button("Settings")).clicked() {
+                actions.open_settings = true;
+            }
+            if ui
+                .add(theme::subtle_button("Interactive Map"))
+                .on_hover_text("Open the official HoYoLAB Teyvat Interactive Map in your browser")
+                .clicked()
+            {
+                open_external_url(INTERACTIVE_MAP_URL);
+            }
+            if let Some(cid) = selected_catalog_id
+                && ui
+                    .add(theme::subtle_button("Set as Profile"))
+                    .on_hover_text(
+                        "Use this character's artwork for your Profile Avatar, Banner, or Wallpaper",
+                    )
+                    .clicked()
+            {
+                actions.set_as_profile_char_id = Some(cid.to_owned());
+            }
+        });
+    });
 }
 
 fn draw_empty_state(ui: &mut egui::Ui) -> bool {
     let mut clicked = false;
     ui.centered_and_justified(|ui| {
         egui::Frame::new()
-            .fill(theme::BG_SURFACE)
-            .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
-            .corner_radius(CornerRadius::same(12))
+            .fill(theme::GLASS_CARD)
+            .stroke(Stroke::new(1.0, theme::HAIRLINE_GOLD))
+            .corner_radius(CornerRadius::same(14))
             .inner_margin(egui::Margin::same(28))
             .show(ui, |ui| {
                 ui.set_max_width(460.0);
@@ -222,17 +359,16 @@ fn draw_empty_state(ui: &mut egui::Ui) -> bool {
                     ui.add_space(16.0);
                     ui.label(
                         egui::RichText::new(
-                            "Add a character to calculate exact Genshin Impact ascension, EXP, \
-                             talent book, and Mora totals with 3:1 upward crafting.\n\n\
-                             Unreleased or leak-era materials can be marked Hidden / TBD so your \
-                             farmable pre-farm progress stays accurate.",
+                            "Browse the bundled Character Library to add characters with their \
+                             real artwork and materials, then track exact ascension, EXP, \
+                             talent book, and Mora totals with 3:1 upward crafting.",
                         )
                         .size(13.0)
                         .color(theme::TEXT_SECONDARY),
                     );
                     ui.add_space(16.0);
                     if ui
-                        .add_sized([180.0, 34.0], theme::gold_button("+ Add Character"))
+                        .add_sized([210.0, 34.0], theme::gold_button("Open Character Library"))
                         .clicked()
                     {
                         clicked = true;
@@ -245,7 +381,302 @@ fn draw_empty_state(ui: &mut egui::Ui) -> bool {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Header band coordinates character identity, portrait drop target, and delete confirmation"
+    reason = "Weapon section coordinates targets, progress bar, collapsible material cards, and copy/image actions"
+)]
+fn draw_weapon_section(
+    ui: &mut egui::Ui,
+    profile: &mut crate::domain::model::ProfileData,
+    assigned_weapon_id: Option<&str>,
+    view_state: &mut DetailViewState,
+    images: &mut ImageCache,
+    storage: &AppStorage,
+    dirty: &mut bool,
+    last_error: &mut Option<String>,
+    actions: &mut DetailActions,
+    pending_image_removals: &mut Vec<String>,
+) -> bool {
+    let mut unequip_clicked = false;
+    let Some(wid) = assigned_weapon_id else {
+        egui::Frame::new()
+            .fill(theme::GLASS_CARD)
+            .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Weapon: Unassigned")
+                                .size(13.5)
+                                .strong()
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "Optional — assign a matching weapon to track its ascension & ores.",
+                            )
+                            .size(11.5)
+                            .color(theme::TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(theme::subtle_button("Assign Weapon")).clicked() {
+                            actions.open_weapon_picker = true;
+                        }
+                    });
+                });
+            });
+        return false;
+    };
+
+    let Some(wpn_plan) = profile.weapon_plan_mut(wid) else {
+        return false;
+    };
+
+    let wpn_summary = wpn_plan.progress_summary();
+    let wpn_req = wpn_plan.requirements();
+    let wpn_pct = (wpn_summary.farmable_progress * 100.0).clamp(0.0, 100.0);
+
+    egui::Frame::new()
+        .fill(theme::GLASS_CARD)
+        .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let _ = draw_material_icon_button(
+                    ui,
+                    images,
+                    storage,
+                    &MaterialIconDisplay {
+                        rarity: wpn_plan.rarity,
+                        fallback_label: rarity_fallback_label(wpn_plan.rarity),
+                        builtin_icon: None,
+                        filename: None,
+                        catalog_key: Some(&wpn_plan.icon_key),
+                        size: 44.0,
+                        interactive: false,
+                        drop_highlighted: false,
+                        fixed_tooltip: None,
+                    },
+                );
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new(&wpn_plan.name)
+                                .size(14.5)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        theme::draw_pill_badge(
+                            ui,
+                            rarity_fallback_label(wpn_plan.rarity),
+                            theme::rarity_color(wpn_plan.rarity),
+                        );
+                        ui.label(
+                            egui::RichText::new(wpn_plan.weapon_type.label())
+                                .size(11.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("{wpn_pct:.0}%"))
+                                .size(11.5)
+                                .strong()
+                                .color(if wpn_summary.farmable_progress >= 1.0 - f32::EPSILON {
+                                    theme::STATUS_DONE
+                                } else {
+                                    theme::ACCENT_GOLD
+                                }),
+                        );
+                    });
+                    ui.add_space(2.0);
+                    let bar_w = (ui.available_width() - 320.0).clamp(110.0, 260.0);
+                    ui.allocate_ui(egui::vec2(bar_w, 8.0), |ui| {
+                        theme::draw_progress_bar(
+                            ui,
+                            wpn_summary.farmable_progress,
+                            if wpn_summary.farmable_progress >= 1.0 - f32::EPSILON {
+                                theme::STATUS_DONE
+                            } else {
+                                theme::ACCENT_GOLD
+                            },
+                            6.0,
+                        );
+                    });
+                });
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let toggle_text = if view_state.weapon_expanded {
+                        "Hide Materials"
+                    } else {
+                        "Show Materials"
+                    };
+                    if ui.add(theme::subtle_button(toggle_text)).clicked() {
+                        view_state.weapon_expanded = !view_state.weapon_expanded;
+                    }
+                    if ui
+                        .add(theme::subtle_button("Unequip"))
+                        .on_hover_text("Unequip weapon (all tracked weapon progress is preserved)")
+                        .clicked()
+                    {
+                        unequip_clicked = true;
+                    }
+                    if ui.add(theme::subtle_button("Change Weapon")).clicked() {
+                        actions.open_weapon_picker = true;
+                    }
+                });
+            });
+
+            if !view_state.weapon_expanded {
+                return;
+            }
+
+            ui.add_space(10.0);
+            draw_weapon_targets_row(ui, wpn_plan, &wpn_req, dirty);
+            ui.add_space(10.0);
+
+            let wpn_id_key = wpn_plan.weapon_id.clone();
+            let mut no_drop = None;
+            let mut any_weapon_group = false;
+
+            for (group_idx, group) in wpn_plan.groups.iter_mut().enumerate() {
+                let needed = crate::domain::model::WeaponPlan::needed_for_group(&wpn_req, group.id);
+                if needed.iter().all(|&n| n == 0) {
+                    continue;
+                }
+                any_weapon_group = true;
+                let eval = group.evaluate(&needed);
+                if let Some(copied) = draw_group_card(
+                    ui,
+                    GroupCardParams {
+                        char_id: 0,
+                        id_prefix: ("wpn", &wpn_id_key, group_idx),
+                        element: Element::Unknown,
+                        group_idx,
+                        group,
+                        needed: &needed,
+                        eval: &eval,
+                        allow_drop: false,
+                    },
+                    images,
+                    storage,
+                    &mut no_drop,
+                    None,
+                    dirty,
+                    last_error,
+                    pending_image_removals,
+                ) {
+                    actions.copied_material_name = Some(copied);
+                }
+                ui.add_space(8.0);
+            }
+
+            if !any_weapon_group {
+                ui.label(
+                    egui::RichText::new(
+                        "No materials required for the selected weapon level range.",
+                    )
+                    .size(12.0)
+                    .color(theme::TEXT_SECONDARY),
+                );
+            }
+        });
+
+    unequip_clicked
+}
+
+fn draw_weapon_targets_row(
+    ui: &mut egui::Ui,
+    wpn_plan: &mut crate::domain::model::WeaponPlan,
+    req: &crate::domain::weapon_tables::RequiredWeaponResources,
+    dirty: &mut bool,
+) {
+    let wid = wpn_plan.weapon_id.as_str();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new("Level")
+                .size(12.0)
+                .strong()
+                .color(theme::TEXT_SECONDARY),
+        );
+        egui::ComboBox::from_id_salt(("wpn_lv_curr", wid))
+            .width(92.0)
+            .selected_text(wpn_plan.targets.level_current.label())
+            .show_ui(ui, |ui| {
+                for stage in AscensionStage::ALL {
+                    if ui
+                        .selectable_value(&mut wpn_plan.targets.level_current, stage, stage.label())
+                        .changed()
+                    {
+                        if wpn_plan.targets.level_target < wpn_plan.targets.level_current {
+                            wpn_plan.targets.level_target = wpn_plan.targets.level_current;
+                        }
+                        *dirty = true;
+                    }
+                }
+            });
+        ui.label("->");
+        egui::ComboBox::from_id_salt(("wpn_lv_targ", wid))
+            .width(92.0)
+            .selected_text(wpn_plan.targets.level_target.label())
+            .show_ui(ui, |ui| {
+                for stage in AscensionStage::ALL {
+                    if ui
+                        .selectable_value(&mut wpn_plan.targets.level_target, stage, stage.label())
+                        .changed()
+                    {
+                        if wpn_plan.targets.level_target < wpn_plan.targets.level_current {
+                            wpn_plan.targets.level_current = wpn_plan.targets.level_target;
+                        }
+                        *dirty = true;
+                    }
+                }
+            });
+
+        ui.separator();
+
+        if ui.small_button("Lv 80+").clicked() {
+            wpn_plan.targets.level_target = AscensionStage::Lv80Asc;
+            if wpn_plan.targets.level_current > wpn_plan.targets.level_target {
+                wpn_plan.targets.level_current = wpn_plan.targets.level_target;
+            }
+            *dirty = true;
+        }
+        if ui.small_button("Lv 90").clicked() {
+            wpn_plan.targets.level_target = AscensionStage::Lv90;
+            *dirty = true;
+        }
+
+        ui.separator();
+
+        ui.label(
+            egui::RichText::new(format!(
+                "{} EXP • {} Ores",
+                format_number(req.exp),
+                format_number(req.mystic_ores)
+            ))
+            .size(11.5)
+            .color(theme::TEXT_SECONDARY),
+        );
+    });
+}
+
+fn draw_section_label(ui: &mut egui::Ui, label: &str) {
+    ui.label(
+        egui::RichText::new(label)
+            .size(10.5)
+            .strong()
+            .color(theme::TEXT_MUTED),
+    );
+    ui.add_space(4.0);
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Header band coordinates character identity, framed portrait drop target, built toggle, framing sliders, and removal confirmation"
 )]
 fn draw_header_band(
     ui: &mut egui::Ui,
@@ -257,52 +688,128 @@ fn draw_header_band(
     active_drop_target: Option<DropTarget>,
     dirty: &mut bool,
     last_error: &mut Option<String>,
+    pending_image_removals: &mut Vec<String>,
 ) -> bool {
     let mut delete_confirmed = false;
     let char_id = plan.id;
     let portrait_target = DropTarget::CharacterPortrait(char_id);
     let summary = plan.progress_summary();
+    let framing_open = view_state.framing_open_id == Some(char_id);
 
-    egui::Frame::new()
-        .fill(theme::BG_SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(14))
+    let portrait_tex = plan
+        .portrait_file
+        .as_deref()
+        .and_then(|filename| {
+            images
+                .get_or_load(ui.ctx(), storage, filename)
+                .map(|handle| (handle.id(), handle.resolution_vec2()))
+        })
+        .or_else(|| {
+            plan.catalog_poster_key.as_deref().and_then(|key| {
+                images
+                    .get_or_load_catalog(ui.ctx(), key)
+                    .map(|handle| (handle.id(), handle.resolution_vec2()))
+            })
+        });
+
+    let avail_w = ui.available_width();
+    let hero_radius = CornerRadius::same(14);
+    let hero_h_id = ui.scope_id().with(("hero_band_h", char_id));
+    let fallback_h = if framing_open { 316.0 } else { 276.0 };
+    let cached_h = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(hero_h_id))
+        .unwrap_or(fallback_h);
+    let banner_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(avail_w, cached_h));
+
+    // Paint rich elemental banner + cleanly proportioned right-side bust behind hero widgets.
+    theme::paint_character_banner_backdrop(
+        ui,
+        banner_rect,
+        hero_radius,
+        plan.element,
+        portrait_tex,
+    );
+
+    let frame_resp = egui::Frame::new()
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+        .corner_radius(hero_radius)
+        .inner_margin(egui::Margin::same(18))
         .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+            ui.set_min_width((avail_w - 36.0).max(0.0));
             ui.horizontal(|ui| {
-                let outcome = draw_avatar_or_placeholder(
-                    ui,
-                    images,
-                    storage,
-                    &AvatarDisplay {
-                        name: &plan.name,
-                        element: plan.element,
-                        filename: plan.portrait_file.as_deref(),
-                        size: egui::vec2(114.0, 152.0),
-                        interactive: true,
-                        drop_highlighted: active_drop_target == Some(portrait_target),
-                    },
-                );
-                if outcome.is_hovered {
-                    *hovered_drop_target = Some(portrait_target);
-                }
-                apply_image_action(
-                    &mut plan.portrait_file,
-                    outcome.action,
-                    true,
-                    storage,
-                    images,
-                    dirty,
-                    last_error,
-                );
+                ui.vertical(|ui| {
+                    let framing = plan.effective_framing(embedded_catalog());
+                    let outcome = draw_framed_portrait_slot(
+                        ui,
+                        plan,
+                        portrait_tex,
+                        framing,
+                        active_drop_target == Some(portrait_target),
+                    );
+                    if outcome.is_hovered {
+                        *hovered_drop_target = Some(portrait_target);
+                    }
+                    apply_image_action(
+                        &mut plan.portrait_file,
+                        outcome.action,
+                        true,
+                        storage,
+                        dirty,
+                        last_error,
+                        pending_image_removals,
+                    );
 
-                ui.add_space(12.0);
+                    ui.add_space(4.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(164.0, 22.0),
+                        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        |ui| {
+                            let label = if framing_open {
+                                "Done Framing"
+                            } else {
+                                "Adjust Framing"
+                            };
+                            let btn =
+                                egui::Button::new(egui::RichText::new(label).size(11.0).color(
+                                    if framing_open {
+                                        theme::ACCENT_GOLD
+                                    } else {
+                                        theme::TEXT_SECONDARY
+                                    },
+                                ))
+                                .fill(theme::with_alpha(theme::GLASS_CARD, 185))
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    if framing_open {
+                                        theme::HAIRLINE_GOLD
+                                    } else {
+                                        theme::HAIRLINE_LIGHT
+                                    },
+                                ))
+                                .corner_radius(CornerRadius::same(6));
+                            if ui.add(btn).clicked() {
+                                view_state.framing_open_id =
+                                    if framing_open { None } else { Some(char_id) };
+                            }
+                        },
+                    );
+                });
+
+                ui.add_space(18.0);
 
                 ui.vertical(|ui| {
-                    let row_width = ui.available_width();
-                    let name_width = (row_width * 0.34).clamp(150.0, 230.0);
-                    if row_width >= 490.0 {
+                    let right_reserve = if avail_w >= 860.0 && portrait_tex.is_some() {
+                        (avail_w * 0.24).clamp(180.0, 250.0)
+                    } else {
+                        0.0
+                    };
+                    let content_w = (ui.available_width() - right_reserve).max(260.0);
+                    ui.set_max_width(content_w);
+
+                    let name_width = (content_w * 0.42).clamp(140.0, 240.0);
+                    if content_w >= 500.0 {
                         ui.horizontal(|ui| {
                             draw_header_identity_controls(ui, plan, char_id, name_width, dirty);
                             ui.with_layout(
@@ -314,17 +821,19 @@ fn draw_header_band(
                                         view_state,
                                         &mut delete_confirmed,
                                     );
+                                    draw_built_toggle_button(ui, plan, dirty);
                                 },
                             );
                         });
                     } else {
                         ui.horizontal_wrapped(|ui| {
                             draw_header_identity_controls(ui, plan, char_id, name_width, dirty);
+                            draw_built_toggle_button(ui, plan, dirty);
                             draw_delete_controls(ui, char_id, view_state, &mut delete_confirmed);
                         });
                     }
 
-                    ui.add_space(16.0);
+                    ui.add_space(20.0);
 
                     let farmable_pct = format!(
                         "{:.0}%",
@@ -339,8 +848,9 @@ fn draw_header_band(
                                 "Farmable Now: {farmable_pct} ({}/{} groups)",
                                 summary.farmable_done_groups, summary.farmable_total_groups
                             ))
-                            .size(12.0)
-                            .color(theme::TEXT_SECONDARY),
+                            .size(12.5)
+                            .strong()
+                            .color(theme::TEXT_PRIMARY),
                         );
                         if summary.hidden_group_count > 0 {
                             theme::draw_pill_badge(
@@ -350,6 +860,7 @@ fn draw_header_band(
                             );
                         }
                     });
+                    ui.add_space(2.0);
                     theme::draw_progress_bar(
                         ui,
                         summary.farmable_progress,
@@ -358,22 +869,204 @@ fn draw_header_band(
                         } else {
                             theme::ACCENT_GOLD
                         },
-                        7.0,
+                        8.0,
                     );
 
-                    ui.add_space(8.0);
+                    ui.add_space(12.0);
 
                     ui.label(
                         egui::RichText::new(format!("Overall Total: {total_pct}"))
                             .size(11.5)
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_SECONDARY),
                     );
-                    theme::draw_progress_bar(ui, summary.total_progress, theme::STATUS_CRAFT, 5.0);
+                    ui.add_space(2.0);
+                    theme::draw_progress_bar(ui, summary.total_progress, theme::STATUS_CRAFT, 6.0);
                 });
             });
+
+            if framing_open {
+                ui.add_space(10.0);
+                let (sep_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 1.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter()
+                    .rect_filled(sep_rect, CornerRadius::ZERO, theme::HAIRLINE_LIGHT);
+                ui.add_space(8.0);
+                draw_framing_controls(ui, plan, dirty);
+            }
         });
 
+    let measured_h = frame_resp.response.rect.height();
+    if (measured_h - cached_h).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(hero_h_id, measured_h));
+        ui.ctx().request_repaint();
+    }
+
     delete_confirmed
+}
+
+fn draw_framed_portrait_slot(
+    ui: &mut egui::Ui,
+    plan: &CharacterPlan,
+    portrait_tex: Option<(egui::TextureId, egui::Vec2)>,
+    framing: ArtworkFraming,
+    drop_highlighted: bool,
+) -> crate::ui::images::ImageSlotOutcome {
+    let size = egui::vec2(164.0, 212.0);
+    let radius = CornerRadius::same(12);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let is_hovered = response.hovered() || ui.rect_contains_pointer(rect);
+    let hover_t = ui.ctx().animate_bool_responsive(response.id, is_hovered);
+
+    theme::paint_element_card_backdrop(
+        ui.painter(),
+        rect,
+        radius,
+        plan.element,
+        plan.is_five_star,
+        hover_t,
+    );
+
+    if let Some((tex_id, tex_size)) = portrait_tex {
+        let tint = if hover_t > 0.01 {
+            theme::lerp_color(Color32::from_rgb(245, 247, 250), Color32::WHITE, hover_t)
+        } else {
+            Color32::WHITE
+        };
+        cards::paint_character_artwork_framed(ui, rect, radius, tex_id, tex_size, framing, tint);
+    } else {
+        let monogram: String = plan
+            .name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .take(2)
+            .flat_map(char::to_uppercase)
+            .collect();
+        let display_mono = if monogram.is_empty() { "?" } else { &monogram };
+        ui.painter().text(
+            rect.center() - egui::vec2(0.0, 12.0),
+            egui::Align2::CENTER_CENTER,
+            display_mono,
+            egui::FontId::proportional(36.0),
+            theme::element_color(plan.element),
+        );
+        ui.painter().text(
+            rect.center() + egui::vec2(0.0, 24.0),
+            egui::Align2::CENTER_CENTER,
+            "+ photo",
+            egui::FontId::proportional(11.5),
+            theme::TEXT_SECONDARY,
+        );
+    }
+
+    let palette = theme::element_palette(plan.element);
+    let (border_w, border_col) = if drop_highlighted || is_hovered {
+        (2.0, theme::ACCENT_GOLD)
+    } else {
+        (1.3, theme::with_alpha(palette.glow, 145))
+    };
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(border_w, border_col),
+        StrokeKind::Inside,
+    );
+
+    let mut action = ImageSlotAction::None;
+    if response.clicked()
+        && let Some(path) = pick_image_file()
+    {
+        action = ImageSlotAction::Picked(path);
+    } else if response.secondary_clicked() && plan.portrait_file.is_some() {
+        action = ImageSlotAction::Cleared;
+    }
+
+    let tooltip = if plan.portrait_file.is_some() && plan.catalog_poster_key.is_some() {
+        "Left-click to replace custom photo\nRight-click to revert to default artwork\nOr drag & drop an image file"
+    } else if plan.catalog_poster_key.is_some() {
+        "Left-click to set a custom photo override\nOr drag & drop an image file"
+    } else {
+        "Left-click to choose photo\nRight-click to clear\nOr drag & drop an image file"
+    };
+    response.on_hover_text(tooltip);
+
+    crate::ui::images::ImageSlotOutcome { action, is_hovered }
+}
+
+fn draw_framing_controls(ui: &mut egui::Ui, plan: &mut CharacterPlan, dirty: &mut bool) {
+    let mut framing = plan.effective_framing(embedded_catalog());
+    let mut changed = false;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new("Framing:")
+                .size(11.5)
+                .strong()
+                .color(theme::TEXT_SECONDARY),
+        );
+
+        ui.label(
+            egui::RichText::new("Zoom")
+                .size(11.5)
+                .color(theme::TEXT_MUTED),
+        );
+        if ui
+            .add(
+                egui::Slider::new(
+                    &mut framing.scale,
+                    ArtworkFraming::MIN_SCALE..=ArtworkFraming::MAX_SCALE,
+                )
+                .custom_formatter(|v, _| format!("{v:.2}×")),
+            )
+            .changed()
+        {
+            changed = true;
+        }
+
+        ui.label(egui::RichText::new("X").size(11.5).color(theme::TEXT_MUTED));
+        if ui
+            .add(
+                egui::Slider::new(
+                    &mut framing.offset_x,
+                    ArtworkFraming::MIN_OFFSET..=ArtworkFraming::MAX_OFFSET,
+                )
+                .custom_formatter(|v, _| format!("{:+.0}%", v * 100.0)),
+            )
+            .changed()
+        {
+            changed = true;
+        }
+
+        ui.label(egui::RichText::new("Y").size(11.5).color(theme::TEXT_MUTED));
+        if ui
+            .add(
+                egui::Slider::new(
+                    &mut framing.offset_y,
+                    ArtworkFraming::MIN_OFFSET..=ArtworkFraming::MAX_OFFSET,
+                )
+                .custom_formatter(|v, _| format!("{:+.0}%", v * 100.0)),
+            )
+            .changed()
+        {
+            changed = true;
+        }
+
+        if ui
+            .add_enabled(plan.art_framing.is_some(), theme::subtle_button("Reset"))
+            .on_hover_text("Restore automatic character framing")
+            .clicked()
+        {
+            plan.art_framing = None;
+            *dirty = true;
+        }
+    });
+
+    if changed {
+        plan.art_framing = Some(framing.clamped());
+        *dirty = true;
+    }
 }
 
 fn draw_header_identity_controls(
@@ -383,42 +1076,91 @@ fn draw_header_identity_controls(
     name_width: f32,
     dirty: &mut bool,
 ) {
-    let name_edit = egui::TextEdit::singleline(&mut plan.name)
-        .desired_width(name_width)
-        .font(egui::FontId::proportional(17.0));
-    if ui.add(name_edit).changed() {
-        *dirty = true;
-    }
-
+    let is_catalog = plan.catalog_id.is_some();
     let elem_color = theme::element_color(plan.element);
-    egui::ComboBox::from_id_salt(("element_combo", char_id))
-        .selected_text(egui::RichText::new(plan.element.label()).color(elem_color))
-        .show_ui(ui, |ui| {
-            for elem in Element::ALL {
-                let resp = ui.selectable_value(
-                    &mut plan.element,
-                    elem,
-                    egui::RichText::new(elem.label()).color(theme::element_color(elem)),
-                );
-                if resp.changed() {
-                    *dirty = true;
-                }
-            }
-        });
-
     let (star_label, star_color) = if plan.is_five_star {
         ("5★", theme::rarity_color(StarRarity::Five))
     } else {
         ("4★", theme::rarity_color(StarRarity::Four))
     };
-    if ui
-        .add(
-            egui::Button::new(egui::RichText::new(star_label).strong().color(star_color))
-                .stroke(Stroke::new(1.0, star_color)),
+
+    if is_catalog {
+        ui.label(
+            egui::RichText::new(&plan.name)
+                .size(22.0)
+                .strong()
+                .color(theme::TEXT_PRIMARY),
+        );
+        theme::draw_pill_badge(ui, plan.element.label(), elem_color);
+        theme::draw_pill_badge(ui, star_label, star_color);
+    } else {
+        let name_edit = egui::TextEdit::singleline(&mut plan.name)
+            .desired_width(name_width)
+            .font(egui::FontId::proportional(22.0));
+        if ui.add(name_edit).changed() {
+            *dirty = true;
+        }
+
+        egui::ComboBox::from_id_salt(("element_combo", char_id))
+            .selected_text(egui::RichText::new(plan.element.label()).color(elem_color))
+            .show_ui(ui, |ui| {
+                for elem in Element::ALL {
+                    let resp = ui.selectable_value(
+                        &mut plan.element,
+                        elem,
+                        egui::RichText::new(elem.label()).color(theme::element_color(elem)),
+                    );
+                    if resp.changed() {
+                        *dirty = true;
+                    }
+                }
+            });
+
+        if ui
+            .add(
+                egui::Button::new(egui::RichText::new(star_label).strong().color(star_color))
+                    .stroke(Stroke::new(1.0, star_color)),
+            )
+            .clicked()
+        {
+            plan.is_five_star = !plan.is_five_star;
+            *dirty = true;
+        }
+    }
+
+    if plan.weapon_type != WeaponType::Unknown {
+        theme::draw_pill_badge(ui, plan.weapon_type.label(), theme::TEXT_SECONDARY);
+    }
+
+    if plan.is_built {
+        let built_color = theme::lerp_color(theme::STATUS_DONE, theme::ACCENT_GOLD, 0.35);
+        theme::draw_pill_badge(ui, "Built", built_color);
+    }
+}
+
+fn draw_built_toggle_button(ui: &mut egui::Ui, plan: &mut CharacterPlan, dirty: &mut bool) {
+    if plan.is_built {
+        let built_color = theme::lerp_color(theme::STATUS_DONE, theme::ACCENT_GOLD, 0.35);
+        let btn = egui::Button::new(egui::RichText::new("Built ✓").strong().color(built_color))
+            .fill(theme::with_alpha(built_color, 34))
+            .stroke(Stroke::new(1.0, theme::with_alpha(built_color, 150)))
+            .corner_radius(CornerRadius::same(6));
+        if ui
+            .add(btn)
+            .on_hover_text("Click to mark as In Progress (all progress is preserved)")
+            .clicked()
+        {
+            plan.is_built = false;
+            *dirty = true;
+        }
+    } else if ui
+        .add(theme::subtle_button("Mark as Built"))
+        .on_hover_text(
+            "Mark character as Built to exclude from Active KPIs & Inventory (all data is kept)",
         )
         .clicked()
     {
-        plan.is_five_star = !plan.is_five_star;
+        plan.is_built = true;
         *dirty = true;
     }
 }
@@ -447,7 +1189,7 @@ fn draw_delete_controls(
             *delete_confirmed = true;
         }
     } else if ui
-        .button(egui::RichText::new("Delete").color(theme::STATUS_DANGER))
+        .button(egui::RichText::new("Remove").color(theme::STATUS_DANGER))
         .clicked()
     {
         view_state.delete_confirm_id = Some(char_id);
@@ -457,8 +1199,8 @@ fn draw_delete_controls(
 fn draw_targets_strip(ui: &mut egui::Ui, plan: &mut CharacterPlan, dirty: &mut bool) {
     let char_id = plan.id;
     egui::Frame::new()
-        .fill(theme::BG_SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+        .fill(theme::GLASS_CARD)
+        .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
@@ -615,56 +1357,49 @@ fn draw_filter_bar(ui: &mut egui::Ui, filter: &mut MaterialFilter) {
     ui.horizontal_wrapped(|ui| {
         for mode in MaterialFilter::ALL {
             let active = *filter == mode;
+            let fill = if active {
+                theme::GLASS_CARD_HOVER
+            } else {
+                theme::with_alpha(theme::GLASS_CARD, 140)
+            };
+            let stroke = if active {
+                Stroke::new(1.0, theme::HAIRLINE_GOLD)
+            } else {
+                Stroke::new(1.0, theme::HAIRLINE_LIGHT)
+            };
             let text = egui::RichText::new(mode.label())
                 .size(12.0)
+                .strong()
                 .color(if active {
                     theme::ACCENT_GOLD
                 } else {
                     theme::TEXT_SECONDARY
                 });
-            if ui.selectable_label(active, text).clicked() {
+            let btn = egui::Button::new(text)
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(12));
+            if ui.add(btn).clicked() {
                 *filter = mode;
             }
         }
     });
 }
 
-fn draw_photo_tip_banner(ui: &mut egui::Ui) {
-    egui::Frame::new()
-        .fill(theme::BG_SURFACE)
-        .stroke(Stroke::new(
-            1.0,
-            Color32::from_rgba_unmultiplied(0xD8, 0xB4, 0x6A, 85),
-        ))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(
-                        "Tip: Click any item icon without a picture (or the character portrait) to add your own photo, or drag & drop an image onto it. Right-click an image to clear it.",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-                )
-                .wrap(),
-            );
-        });
-}
-
 struct GroupCardParams<'a> {
     char_id: u64,
+    id_prefix: (&'static str, &'a str, usize),
     element: Element,
     group_idx: usize,
     group: &'a mut MaterialGroup,
     needed: &'a [u32],
     eval: &'a crate::domain::crafting::GroupEvaluation,
+    allow_drop: bool,
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Coordinates group card rendering, image cache, storage, and drag-drop state"
+    reason = "Coordinates group card rendering, image cache, storage, copy action, and drag-drop state"
 )]
 fn draw_group_card(
     ui: &mut egui::Ui,
@@ -675,19 +1410,35 @@ fn draw_group_card(
     active_drop_target: Option<DropTarget>,
     dirty: &mut bool,
     last_error: &mut Option<String>,
-) {
+    pending_image_removals: &mut Vec<String>,
+) -> Option<String> {
     let GroupCardParams {
         char_id,
+        id_prefix,
         element,
         group_idx,
         group,
         needed,
         eval,
+        allow_drop,
     } = params;
 
+    let mut copied_name = None;
+
+    let card_fill = if !group.hidden && eval.is_complete {
+        theme::GLASS_CARD_HOVER
+    } else {
+        theme::GLASS_CARD
+    };
+    let card_stroke = if !group.hidden && eval.is_complete {
+        Stroke::new(1.0, theme::with_alpha(theme::STATUS_DONE, 90))
+    } else {
+        Stroke::new(1.0, theme::HAIRLINE_LIGHT)
+    };
+
     egui::Frame::new()
-        .fill(theme::BG_SURFACE)
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+        .fill(card_fill)
+        .stroke(card_stroke)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
@@ -733,7 +1484,7 @@ fn draw_group_card(
                 let show_hide_toggle = group.hidden
                     || !group.id.is_fixed()
                     || (group.id == MaterialGroupId::ElementalGems && element == Element::Unknown);
-                if show_hide_toggle {
+                if show_hide_toggle && allow_drop {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let toggle_label = if group.hidden { "Unhide" } else { "Hide (TBD)" };
                         if ui.small_button(toggle_label).clicked() {
@@ -751,6 +1502,43 @@ fn draw_group_card(
                 return;
             }
 
+            if ui.available_width() >= 700.0 {
+                ui.horizontal(|ui| {
+                    ui.add_space(46.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(MATERIAL_COL_WIDTH, 16.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(MATERIAL_COL_WIDTH);
+                            ui.label(
+                                egui::RichText::new("Material")
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                        },
+                    );
+                    ui.label(
+                        egui::RichText::new("Owned")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("Remaining / Status")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                        ui.add_space(16.0);
+                        ui.label(
+                            egui::RichText::new("Owned / Required")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                });
+                ui.add_space(2.0);
+            }
+
             let group_id = group.id;
             for (slot_idx, slot) in group.slots.iter_mut().enumerate() {
                 let need = needed.get(slot_idx).copied().unwrap_or(0);
@@ -761,9 +1549,10 @@ fn draw_group_card(
                     slot_idx,
                 };
 
-                draw_tier_row(
+                if let Some(copied) = draw_tier_row(
                     ui,
                     TierRowParams {
+                        id_prefix,
                         group_id,
                         element,
                         slot_idx,
@@ -771,6 +1560,7 @@ fn draw_group_card(
                         need,
                         tier_status,
                         drop_target,
+                        allow_drop,
                     },
                     images,
                     storage,
@@ -778,9 +1568,14 @@ fn draw_group_card(
                     active_drop_target,
                     dirty,
                     last_error,
-                );
+                    pending_image_removals,
+                ) {
+                    copied_name = Some(copied);
+                }
             }
         });
+
+    copied_name
 }
 
 fn draw_hidden_group_body(
@@ -814,6 +1609,7 @@ fn draw_hidden_group_body(
 }
 
 struct TierRowParams<'a> {
+    id_prefix: (&'static str, &'a str, usize),
     group_id: MaterialGroupId,
     element: Element,
     slot_idx: usize,
@@ -821,6 +1617,7 @@ struct TierRowParams<'a> {
     need: u32,
     tier_status: Option<TierStatus>,
     drop_target: DropTarget,
+    allow_drop: bool,
 }
 
 struct SlotImageCtx<'a> {
@@ -830,11 +1627,12 @@ struct SlotImageCtx<'a> {
     active_drop_target: Option<DropTarget>,
     dirty: &'a mut bool,
     last_error: &'a mut Option<String>,
+    pending_image_removals: &'a mut Vec<String>,
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Tier row coordinates icon drop target, quantity input, steppers, and craft readout"
+    reason = "Tier row coordinates icon drop target, copyable label, quantity input, steppers, and craft readout"
 )]
 fn draw_tier_row(
     ui: &mut egui::Ui,
@@ -845,8 +1643,10 @@ fn draw_tier_row(
     active_drop_target: Option<DropTarget>,
     dirty: &mut bool,
     last_error: &mut Option<String>,
-) {
+    pending_image_removals: &mut Vec<String>,
+) -> Option<String> {
     let TierRowParams {
+        id_prefix,
         group_id,
         element,
         slot_idx,
@@ -854,6 +1654,7 @@ fn draw_tier_row(
         need,
         tier_status,
         drop_target,
+        allow_drop,
     } = params;
 
     let mut media = SlotImageCtx {
@@ -863,17 +1664,21 @@ fn draw_tier_row(
         active_drop_target,
         dirty,
         last_error,
+        pending_image_removals,
     };
 
-    if ui.available_width() < 640.0 {
+    let mut copied_name = None;
+    if ui.available_width() < 700.0 {
         ui.horizontal(|ui| {
-            draw_tier_icon_and_label(
+            copied_name = draw_tier_icon_and_label(
                 ui,
+                id_prefix,
                 group_id,
                 element,
                 slot_idx,
                 slot,
                 drop_target,
+                allow_drop,
                 &mut media,
             );
             draw_tier_readout(ui, slot.owned, need, tier_status);
@@ -884,13 +1689,15 @@ fn draw_tier_row(
         });
     } else {
         ui.horizontal(|ui| {
-            draw_tier_icon_and_label(
+            copied_name = draw_tier_icon_and_label(
                 ui,
+                id_prefix,
                 group_id,
                 element,
                 slot_idx,
                 slot,
                 drop_target,
+                allow_drop,
                 &mut media,
             );
             draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty);
@@ -898,19 +1705,27 @@ fn draw_tier_row(
         });
     }
     ui.add_space(2.0);
+    copied_name
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Coordinates material icon slot, optional drag-drop override, and copyable label"
+)]
 fn draw_tier_icon_and_label(
     ui: &mut egui::Ui,
+    id_prefix: (&'static str, &str, usize),
     group_id: MaterialGroupId,
     element: Element,
     slot_idx: usize,
     slot: &mut crate::domain::model::MaterialSlot,
     drop_target: DropTarget,
+    allow_drop: bool,
     media: &mut SlotImageCtx<'_>,
-) {
+) -> Option<String> {
     let fallback = rarity_fallback_label(slot.rarity);
     let is_fixed = group_id.is_fixed();
+    let interactive = !is_fixed && allow_drop;
     let builtin_icon = BuiltinIcon::for_fixed_slot(group_id, element, slot_idx);
     let outcome = draw_material_icon_button(
         ui,
@@ -925,9 +1740,14 @@ fn draw_tier_icon_and_label(
             } else {
                 slot.image_file.as_deref()
             },
+            catalog_key: if is_fixed {
+                None
+            } else {
+                slot.catalog_icon_key.as_deref()
+            },
             size: 38.0,
-            interactive: !is_fixed,
-            drop_highlighted: !is_fixed && media.active_drop_target == Some(drop_target),
+            interactive,
+            drop_highlighted: interactive && media.active_drop_target == Some(drop_target),
             fixed_tooltip: if is_fixed {
                 Some("Fixed Genshin icon")
             } else {
@@ -935,7 +1755,7 @@ fn draw_tier_icon_and_label(
             },
         },
     );
-    if !is_fixed {
+    if interactive {
         if outcome.is_hovered {
             *media.hovered_drop_target = Some(drop_target);
         }
@@ -944,26 +1764,50 @@ fn draw_tier_icon_and_label(
             outcome.action,
             false,
             media.storage,
-            media.images,
             media.dirty,
             media.last_error,
+            media.pending_image_removals,
         );
     }
 
+    let copy_name = canonical_material_copy_name(group_id, element, &slot.label);
+    let mut copied = None;
     ui.allocate_ui_with_layout(
-        egui::vec2(130.0, 24.0),
+        egui::vec2(MATERIAL_COL_WIDTH, 24.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&slot.label)
-                        .size(13.0)
-                        .color(theme::TEXT_PRIMARY),
-                )
-                .truncate(),
+            ui.set_min_width(MATERIAL_COL_WIDTH);
+            copied = theme::draw_copyable_material_name(
+                ui,
+                ("mat_copy", id_prefix, slot_idx),
+                &slot.label,
+                &copy_name,
+                Some(185.0),
             );
         },
     );
+    copied
+}
+
+fn canonical_material_copy_name(
+    group_id: MaterialGroupId,
+    element: Element,
+    label: &str,
+) -> String {
+    match group_id {
+        MaterialGroupId::ElementalGems => {
+            if element == Element::Unknown {
+                label.to_owned()
+            } else {
+                format!("{} {label}", element.gem_family_name())
+            }
+        }
+        MaterialGroupId::HerosWit => "Hero's Wit".to_owned(),
+        MaterialGroupId::CrownOfInsight => "Crown of Insight".to_owned(),
+        MaterialGroupId::Mora => "Mora".to_owned(),
+        MaterialGroupId::MysticEnhancementOre => "Mystic Enhancement Ore".to_owned(),
+        _ => label.to_owned(),
+    }
 }
 
 fn draw_tier_controls(
@@ -1016,7 +1860,7 @@ fn draw_tier_readout(ui: &mut egui::Ui, owned: u32, need: u32, tier_status: Opti
             } else if status.crafted_from_below > 0 {
                 (
                     format!(
-                        "+{} craft, -{} short",
+                        "+{} craft, {} rem",
                         format_number(status.crafted_from_below),
                         format_number(status.shortfall)
                     ),
@@ -1024,7 +1868,7 @@ fn draw_tier_readout(ui: &mut egui::Ui, owned: u32, need: u32, tier_status: Opti
                 )
             } else {
                 (
-                    format!("-{} short", format_number(status.shortfall)),
+                    format!("{} rem", format_number(status.shortfall)),
                     theme::TEXT_MUTED,
                 )
             };
@@ -1064,6 +1908,9 @@ fn draw_steppers(ui: &mut egui::Ui, group_id: MaterialGroupId, owned: &mut u32, 
             ("+500k", 500_000),
         ],
         MaterialGroupId::HerosWit => &[("-1", -1), ("+1", 1), ("+10", 10), ("+50", 50)],
+        MaterialGroupId::MysticEnhancementOre => {
+            &[("-10", -10), ("+10", 10), ("+50", 50), ("+100", 100)]
+        }
         _ => &[("-1", -1), ("+1", 1), ("+5", 5)],
     };
 
@@ -1094,9 +1941,9 @@ fn apply_image_action(
     action: ImageSlotAction,
     is_portrait: bool,
     storage: &AppStorage,
-    images: &mut ImageCache,
     dirty: &mut bool,
     last_error: &mut Option<String>,
+    pending_image_removals: &mut Vec<String>,
 ) {
     match action {
         ImageSlotAction::None => {}
@@ -1109,8 +1956,7 @@ fn apply_image_action(
             match result {
                 Ok(new_filename) => {
                     if let Some(old) = slot_file.replace(new_filename) {
-                        images.evict(&old);
-                        storage.delete_image_if_exists(&old);
+                        pending_image_removals.push(old);
                     }
                     *dirty = true;
                     *last_error = None;
@@ -1122,8 +1968,7 @@ fn apply_image_action(
         }
         ImageSlotAction::Cleared => {
             if let Some(old) = slot_file.take() {
-                images.evict(&old);
-                storage.delete_image_if_exists(&old);
+                pending_image_removals.push(old);
                 *dirty = true;
             }
         }
@@ -1141,13 +1986,17 @@ fn delete_character_with_assets(
     if let Some(removed) = state.remove_character(char_id) {
         if let Some(portrait) = removed.portrait_file {
             images.evict(&portrait);
-            storage.delete_image_if_exists(&portrait);
+            if !state.is_image_referenced(&portrait) {
+                storage.delete_image_if_exists(&portrait);
+            }
         }
         for group in removed.groups {
             for slot in group.slots {
                 if let Some(img) = slot.image_file {
                     images.evict(&img);
-                    storage.delete_image_if_exists(&img);
+                    if !state.is_image_referenced(&img) {
+                        storage.delete_image_if_exists(&img);
+                    }
                 }
             }
         }

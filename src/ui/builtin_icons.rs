@@ -5,6 +5,9 @@ use crate::domain::model::{Element, MaterialGroupId};
 /// Embedded 256×256 PNG application window and taskbar icon.
 pub const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/app_icon.png");
 
+/// Embedded default profile picture bundled from `assets/profile.jpg`.
+pub const DEFAULT_PROFILE_AVATAR_JPG: &[u8] = include_bytes!("../../assets/profile.jpg");
+
 /// Decodes [`APP_ICON_PNG`] into [`egui::IconData`] for the native window and taskbar.
 #[must_use]
 pub fn load_window_icon() -> Option<egui::IconData> {
@@ -24,16 +27,18 @@ pub fn load_window_icon() -> Option<egui::IconData> {
 pub enum BuiltinIcon {
     Mora,
     HerosWit,
+    MysticEnhancementOre,
     CrownOfInsight,
     /// Elemental ascension gem (`element` != `Unknown`, `tier` in `1..=4`).
     Gem(Element, u8),
 }
 
 impl BuiltinIcon {
-    /// All 31 built-in material icons bundled into the binary.
-    pub const ALL: [Self; 31] = [
+    /// All 32 built-in material icons bundled into the binary.
+    pub const ALL: [Self; 32] = [
         Self::Mora,
         Self::HerosWit,
+        Self::MysticEnhancementOre,
         Self::CrownOfInsight,
         Self::Gem(Element::Pyro, 1),
         Self::Gem(Element::Pyro, 2),
@@ -76,6 +81,7 @@ impl BuiltinIcon {
         match group_id {
             MaterialGroupId::Mora => Some(Self::Mora),
             MaterialGroupId::HerosWit => Some(Self::HerosWit),
+            MaterialGroupId::MysticEnhancementOre => Some(Self::MysticEnhancementOre),
             MaterialGroupId::CrownOfInsight => Some(Self::CrownOfInsight),
             MaterialGroupId::ElementalGems => {
                 if matches!(element, Element::Unknown) {
@@ -94,7 +100,10 @@ impl BuiltinIcon {
             | MaterialGroupId::LocalSpecialty
             | MaterialGroupId::CommonDrops
             | MaterialGroupId::TalentBooks
-            | MaterialGroupId::WeeklyBoss => None,
+            | MaterialGroupId::WeeklyBoss
+            | MaterialGroupId::WeaponDomain
+            | MaterialGroupId::WeaponEliteDrops
+            | MaterialGroupId::WeaponCommonDrops => None,
         }
     }
 
@@ -104,6 +113,9 @@ impl BuiltinIcon {
         match self {
             Self::Mora => include_bytes!("../../assets/icons/mora.png"),
             Self::HerosWit => include_bytes!("../../assets/icons/heros_wit.png"),
+            Self::MysticEnhancementOre => {
+                include_bytes!("../../assets/icons/mystic_enhancement_ore.png")
+            }
             Self::CrownOfInsight => include_bytes!("../../assets/icons/crown_of_insight.png"),
             Self::Gem(Element::Pyro, 1) => include_bytes!("../../assets/icons/gem_pyro_1.png"),
             Self::Gem(Element::Pyro, 2) => include_bytes!("../../assets/icons/gem_pyro_2.png"),
@@ -176,6 +188,10 @@ mod tests {
             Some(BuiltinIcon::HerosWit)
         );
         assert_eq!(
+            BuiltinIcon::for_fixed_slot(MaterialGroupId::MysticEnhancementOre, Element::Unknown, 0),
+            Some(BuiltinIcon::MysticEnhancementOre)
+        );
+        assert_eq!(
             BuiltinIcon::for_fixed_slot(MaterialGroupId::CrownOfInsight, Element::Cryo, 0),
             Some(BuiltinIcon::CrownOfInsight)
         );
@@ -195,6 +211,18 @@ mod tests {
             BuiltinIcon::for_fixed_slot(MaterialGroupId::WorldBoss, Element::Pyro, 0),
             None
         );
+        assert_eq!(
+            BuiltinIcon::for_fixed_slot(MaterialGroupId::WeaponDomain, Element::Pyro, 0),
+            None
+        );
+        assert_eq!(
+            BuiltinIcon::for_fixed_slot(MaterialGroupId::WeaponEliteDrops, Element::Pyro, 0),
+            None
+        );
+        assert_eq!(
+            BuiltinIcon::for_fixed_slot(MaterialGroupId::WeaponCommonDrops, Element::Pyro, 0),
+            None
+        );
     }
 
     #[test]
@@ -205,5 +233,13 @@ mod tests {
         assert_eq!(icon.width, 256);
         assert_eq!(icon.height, 256);
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+    }
+
+    #[test]
+    fn default_profile_avatar_decodes_cleanly() {
+        let Ok(img) = image::load_from_memory(DEFAULT_PROFILE_AVATAR_JPG) else {
+            panic!("expected DEFAULT_PROFILE_AVATAR_JPG to decode");
+        };
+        assert_eq!((img.width(), img.height()), (1000, 1000));
     }
 }

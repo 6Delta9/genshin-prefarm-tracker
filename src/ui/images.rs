@@ -1,48 +1,127 @@
-//! Local image texture cache, drag-and-drop targets, and avatar/icon widgets.
+//! Bounded LRU image texture cache, drag-and-drop targets, and avatar/icon widgets.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use egui::{Color32, CornerRadius, Stroke, StrokeKind, TextureHandle, TextureOptions};
+use image::imageops::FilterType;
 
 use crate::domain::model::{Element, StarRarity};
 use crate::storage::AppStorage;
 use crate::ui::builtin_icons::BuiltinIcon;
 use crate::ui::theme;
 
+const MAX_CATALOG_TEXTURES: usize = 72;
+const MAX_LOCAL_TEXTURES: usize = 40;
+const MAX_DECODES_PER_FRAME: u8 = 6;
+const DEFAULT_AVATAR_GPU_DIM: u32 = 256;
+
 enum CachedImage {
     Loaded(TextureHandle),
     Failed,
 }
 
-/// Caches decoded local image textures by relative filename (and built-in
-/// icons by [`BuiltinIcon`]) so missing or corrupt files are never re-read every frame.
+struct LruEntry {
+    image: CachedImage,
+    last_used: u64,
+}
+
+/// Bounded LRU texture cache for local photos, fan art, built-in icons, and catalog assets.
 #[derive(Default)]
 pub struct ImageCache {
-    entries: HashMap<String, CachedImage>,
+    frame_tick: u64,
+    decodes_this_frame: u8,
+    entries: HashMap<String, LruEntry>,
     builtins: HashMap<BuiltinIcon, CachedImage>,
+    catalog: HashMap<String, LruEntry>,
     app_icon: Option<CachedImage>,
+    default_avatar: Option<CachedImage>,
 }
 
 impl ImageCache {
-    /// Returns a cached texture or attempts to load it from `storage`.
+    /// Advances the LRU frame clock and resets the per-frame decode budget.
+    pub fn begin_frame(&mut self) {
+        self.frame_tick = self.frame_tick.saturating_add(1);
+        self.decodes_this_frame = 0;
+    }
+
+    /// Returns a cached local image texture from `images/` or loads it into the bounded LRU cache.
     pub fn get_or_load(
         &mut self,
         ctx: &egui::Context,
         storage: &AppStorage,
         filename: &str,
     ) -> Option<&TextureHandle> {
-        if !self.entries.contains_key(filename) {
-            let entry = match load_texture_from_storage(ctx, storage, filename) {
-                Some(handle) => CachedImage::Loaded(handle),
-                None => CachedImage::Failed,
-            };
-            self.entries.insert(filename.to_owned(), entry);
+        let key = format!("img:{filename}");
+        if self.entries.contains_key(&key) {
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.last_used = self.frame_tick;
+                return match &entry.image {
+                    CachedImage::Loaded(handle) => Some(handle),
+                    CachedImage::Failed => None,
+                };
+            }
+            return None;
         }
 
-        match self.entries.get(filename) {
-            Some(CachedImage::Loaded(handle)) => Some(handle),
-            Some(CachedImage::Failed) | None => None,
+        evict_lru_if_full(&mut self.entries, MAX_LOCAL_TEXTURES, self.frame_tick);
+        let image = match load_texture_from_storage(ctx, storage, filename) {
+            Some(handle) => CachedImage::Loaded(handle),
+            None => CachedImage::Failed,
+        };
+        self.entries.insert(
+            key.clone(),
+            LruEntry {
+                image,
+                last_used: self.frame_tick,
+            },
+        );
+        match self.entries.get(&key) {
+            Some(entry) => match &entry.image {
+                CachedImage::Loaded(handle) => Some(handle),
+                CachedImage::Failed => None,
+            },
+            None => None,
+        }
+    }
+
+    /// Returns a cached Fan Art gallery texture from `fanart/` or loads it into the bounded LRU cache.
+    pub fn get_or_load_fanart(
+        &mut self,
+        ctx: &egui::Context,
+        storage: &AppStorage,
+        filename: &str,
+    ) -> Option<&TextureHandle> {
+        let key = format!("fanart:{filename}");
+        if self.entries.contains_key(&key) {
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.last_used = self.frame_tick;
+                return match &entry.image {
+                    CachedImage::Loaded(handle) => Some(handle),
+                    CachedImage::Failed => None,
+                };
+            }
+            return None;
+        }
+
+        evict_lru_if_full(&mut self.entries, MAX_LOCAL_TEXTURES, self.frame_tick);
+        let image = match load_texture_from_fanart(ctx, storage, filename) {
+            Some(handle) => CachedImage::Loaded(handle),
+            None => CachedImage::Failed,
+        };
+        self.entries.insert(
+            key.clone(),
+            LruEntry {
+                image,
+                last_used: self.frame_tick,
+            },
+        );
+        match self.entries.get(&key) {
+            Some(entry) => match &entry.image {
+                CachedImage::Loaded(handle) => Some(handle),
+                CachedImage::Failed => None,
+            },
+            None => None,
         }
     }
 
@@ -83,10 +162,149 @@ impl ImageCache {
         }
     }
 
-    /// Removes a cached entry so a replaced or deleted image is no longer used.
-    pub fn evict(&mut self, filename: &str) {
-        self.entries.remove(filename);
+    /// Returns the bundled default profile avatar (`assets/profile.jpg`), resized once to
+    /// `256×256` RGBA for crisp display with minimal memory footprint.
+    pub fn get_or_load_default_avatar(&mut self, ctx: &egui::Context) -> Option<&TextureHandle> {
+        let cached = self.default_avatar.get_or_insert_with(|| {
+            let bytes = crate::ui::builtin_icons::DEFAULT_PROFILE_AVATAR_JPG;
+            if bytes.is_empty() {
+                return CachedImage::Failed;
+            }
+            match image::load_from_memory(bytes) {
+                Ok(img) => {
+                    let resized = if img.width() > DEFAULT_AVATAR_GPU_DIM
+                        || img.height() > DEFAULT_AVATAR_GPU_DIM
+                    {
+                        img.resize(
+                            DEFAULT_AVATAR_GPU_DIM,
+                            DEFAULT_AVATAR_GPU_DIM,
+                            FilterType::Lanczos3,
+                        )
+                    } else {
+                        img
+                    };
+                    CachedImage::Loaded(dynamic_image_to_texture(
+                        ctx,
+                        "default_profile_avatar".to_owned(),
+                        &resized,
+                    ))
+                }
+                Err(_) => CachedImage::Failed,
+            }
+        });
+        match cached {
+            CachedImage::Loaded(handle) => Some(handle),
+            CachedImage::Failed => None,
+        }
     }
+
+    /// Returns a cached bundled catalog texture or decodes it immediately into the bounded LRU cache.
+    pub fn get_or_load_catalog(
+        &mut self,
+        ctx: &egui::Context,
+        key: &str,
+    ) -> Option<&TextureHandle> {
+        if self.catalog.contains_key(key) {
+            if let Some(entry) = self.catalog.get_mut(key) {
+                entry.last_used = self.frame_tick;
+                return match &entry.image {
+                    CachedImage::Loaded(handle) => Some(handle),
+                    CachedImage::Failed => None,
+                };
+            }
+            return None;
+        }
+
+        evict_lru_if_full(&mut self.catalog, MAX_CATALOG_TEXTURES, self.frame_tick);
+        let image = match load_texture_from_catalog(ctx, key) {
+            Some(handle) => CachedImage::Loaded(handle),
+            None => CachedImage::Failed,
+        };
+        self.catalog.insert(
+            key.to_owned(),
+            LruEntry {
+                image,
+                last_used: self.frame_tick,
+            },
+        );
+        match self.catalog.get(key) {
+            Some(entry) => match &entry.image {
+                CachedImage::Loaded(handle) => Some(handle),
+                CachedImage::Failed => None,
+            },
+            None => None,
+        }
+    }
+
+    /// Lazily loads a bundled catalog texture while respecting a per-frame decode budget
+    /// (`MAX_DECODES_PER_FRAME`) so scrolling large grids never freezes the UI thread.
+    pub fn get_or_load_catalog_lazy(
+        &mut self,
+        ctx: &egui::Context,
+        key: &str,
+    ) -> Option<&TextureHandle> {
+        if self.catalog.contains_key(key) {
+            if let Some(entry) = self.catalog.get_mut(key) {
+                entry.last_used = self.frame_tick;
+                return match &entry.image {
+                    CachedImage::Loaded(handle) => Some(handle),
+                    CachedImage::Failed => None,
+                };
+            }
+            return None;
+        }
+
+        if self.decodes_this_frame >= MAX_DECODES_PER_FRAME {
+            ctx.request_repaint();
+            return None;
+        }
+
+        self.decodes_this_frame = self.decodes_this_frame.saturating_add(1);
+        self.get_or_load_catalog(ctx, key)
+    }
+
+    /// Removes a cached local `images/` entry so a replaced or deleted image is no longer used.
+    pub fn evict(&mut self, filename: &str) {
+        self.entries.remove(&format!("img:{filename}"));
+    }
+
+    /// Removes a cached `fanart/` entry so a deleted fan art image is no longer used.
+    pub fn evict_fanart(&mut self, filename: &str) {
+        self.entries.remove(&format!("fanart:{filename}"));
+    }
+
+    /// Current number of cached catalog GPU textures (useful for tests & diagnostics).
+    #[must_use]
+    pub fn catalog_cache_len(&self) -> usize {
+        self.catalog.len()
+    }
+}
+
+fn evict_lru_if_full(map: &mut HashMap<String, LruEntry>, max_entries: usize, current_tick: u64) {
+    if map.len() < max_entries {
+        return;
+    }
+    let victim = map
+        .iter()
+        .filter(|(_, entry)| entry.last_used < current_tick)
+        .min_by_key(|(_, entry)| entry.last_used)
+        .map(|(k, _)| k.clone());
+    if let Some(key) = victim {
+        map.remove(&key);
+    }
+}
+
+fn load_texture_from_catalog(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
+    let bytes = crate::ui::catalog_assets::get_catalog_asset_bytes(key)?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    Some(dynamic_image_to_texture(
+        ctx,
+        format!("catalog:{key}"),
+        &img,
+    ))
 }
 
 fn load_texture_from_storage(
@@ -99,6 +317,20 @@ fn load_texture_from_storage(
     Some(dynamic_image_to_texture(
         ctx,
         format!("img:{filename}"),
+        &img,
+    ))
+}
+
+fn load_texture_from_fanart(
+    ctx: &egui::Context,
+    storage: &AppStorage,
+    filename: &str,
+) -> Option<TextureHandle> {
+    let path = storage.resolve_fanart_path(filename)?;
+    let img = image::open(&path).ok()?;
+    Some(dynamic_image_to_texture(
+        ctx,
+        format!("fanart:{filename}"),
         &img,
     ))
 }
@@ -136,6 +368,8 @@ pub enum DropTarget {
         group_idx: usize,
         slot_idx: usize,
     },
+    ProfileAvatar,
+    ProfileBanner,
 }
 
 /// User action triggered by clicking an interactive image slot.
@@ -158,6 +392,9 @@ pub struct AvatarDisplay<'a> {
     pub name: &'a str,
     pub element: Element,
     pub filename: Option<&'a str>,
+    pub fanart_filename: Option<&'a str>,
+    pub catalog_key: Option<&'a str>,
+    pub use_default_avatar: bool,
     pub size: egui::Vec2,
     pub interactive: bool,
     pub drop_highlighted: bool,
@@ -169,10 +406,24 @@ pub struct MaterialIconDisplay<'a> {
     pub fallback_label: &'a str,
     pub builtin_icon: Option<BuiltinIcon>,
     pub filename: Option<&'a str>,
+    pub catalog_key: Option<&'a str>,
     pub size: f32,
     pub interactive: bool,
     pub drop_highlighted: bool,
     pub fixed_tooltip: Option<&'a str>,
+}
+
+/// Opens an `https://` URL in the user's default browser.
+pub fn open_external_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 /// Opens a native file picker filtered to supported image formats.
@@ -183,7 +434,16 @@ pub fn pick_image_file() -> Option<PathBuf> {
         .pick_file()
 }
 
-/// Renders a character portrait or element-tinted monogram badge.
+/// Opens a native multi-file picker for importing fan art portraits into the local gallery.
+#[must_use]
+pub fn pick_image_files() -> Vec<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
+        .pick_files()
+        .unwrap_or_default()
+}
+
+/// Renders a character portrait, user/fan-art/default avatar, or element-tinted monogram badge.
 pub fn draw_avatar_or_placeholder(
     ui: &mut egui::Ui,
     cache: &mut ImageCache,
@@ -192,7 +452,13 @@ pub fn draw_avatar_or_placeholder(
 ) -> ImageSlotOutcome {
     let monogram = avatar_monogram(spec.name);
     let accent = theme::element_color(spec.element);
-    let radius = CornerRadius::same(if spec.size.y >= 80.0 { 10 } else { 7 });
+    let radius = CornerRadius::same(if spec.size.y >= 110.0 {
+        16
+    } else if spec.size.y >= 80.0 {
+        12
+    } else {
+        8
+    });
     let font_size = if spec.size.y >= 80.0 { 28.0 } else { 14.0 };
 
     draw_slot_box(
@@ -202,8 +468,12 @@ pub fn draw_avatar_or_placeholder(
         SlotBoxParams {
             builtin_icon: None,
             filename: spec.filename,
+            fanart_filename: spec.fanart_filename,
+            catalog_key: spec.catalog_key,
+            use_default_avatar: spec.use_default_avatar,
             placeholder_text: &monogram,
             accent_color: accent,
+            backdrop_element: Some(spec.element),
             size: spec.size,
             radius,
             font_size,
@@ -230,8 +500,12 @@ pub fn draw_material_icon_button(
         SlotBoxParams {
             builtin_icon: spec.builtin_icon,
             filename: spec.filename,
+            fanart_filename: None,
+            catalog_key: spec.catalog_key,
+            use_default_avatar: false,
             placeholder_text: spec.fallback_label,
             accent_color: accent,
+            backdrop_element: None,
             size: egui::vec2(spec.size, spec.size),
             radius: CornerRadius::same(7),
             font_size: 11.0,
@@ -247,8 +521,12 @@ pub fn draw_material_icon_button(
 struct SlotBoxParams<'a> {
     builtin_icon: Option<BuiltinIcon>,
     filename: Option<&'a str>,
+    fanart_filename: Option<&'a str>,
+    catalog_key: Option<&'a str>,
+    use_default_avatar: bool,
     placeholder_text: &'a str,
     accent_color: Color32,
+    backdrop_element: Option<Element>,
     size: egui::Vec2,
     radius: CornerRadius,
     font_size: f32,
@@ -293,24 +571,96 @@ fn draw_slot_box(
         .and_then(|icon| {
             cache
                 .get_or_load_builtin(ui.ctx(), icon)
-                .map(|handle| (handle.id(), handle.resolution_vec2()))
+                .map(|handle| (handle.id(), handle.resolution_vec2(), false))
         })
         .or_else(|| {
             params.filename.and_then(|name| {
                 cache
                     .get_or_load(ui.ctx(), storage, name)
-                    .map(|handle| (handle.id(), handle.resolution_vec2()))
+                    .map(|handle| (handle.id(), handle.resolution_vec2(), false))
             })
+        })
+        .or_else(|| {
+            params.fanart_filename.and_then(|name| {
+                cache
+                    .get_or_load_fanart(ui.ctx(), storage, name)
+                    .map(|handle| (handle.id(), handle.resolution_vec2(), false))
+            })
+        })
+        .or_else(|| {
+            params.catalog_key.and_then(|key| {
+                cache
+                    .get_or_load_catalog_lazy(ui.ctx(), key)
+                    .map(|handle| (handle.id(), handle.resolution_vec2(), true))
+            })
+        })
+        .or_else(|| {
+            if params.use_default_avatar {
+                cache
+                    .get_or_load_default_avatar(ui.ctx())
+                    .map(|handle| (handle.id(), handle.resolution_vec2(), false))
+            } else {
+                None
+            }
         });
 
-    if let Some((tex_id, tex_size)) = texture_info {
+    if let Some((tex_id, tex_size, is_catalog_art)) = texture_info {
         let inner = rect.shrink(2.0);
         let inner_radius = CornerRadius::same(params.radius.nw.saturating_sub(1));
-        let uv = compute_cover_uv(tex_size, inner.size(), params.top_bias);
-        egui::Image::from_texture((tex_id, inner.size()))
-            .uv(uv)
-            .corner_radius(inner_radius)
-            .paint_at(ui, inner);
+        if params.top_bias && is_catalog_art {
+            let element = params.backdrop_element.unwrap_or(Element::Unknown);
+            let hover_t = if params.interactive && response.hovered() {
+                0.75
+            } else {
+                0.0
+            };
+            theme::paint_element_card_backdrop(
+                ui.painter(),
+                inner,
+                inner_radius,
+                element,
+                false,
+                hover_t,
+            );
+        }
+        let tex_aspect = if tex_size.y > 0.0 {
+            tex_size.x / tex_size.y
+        } else {
+            1.0
+        };
+        if params.top_bias && (0.85..=1.18).contains(&tex_aspect) {
+            let box_aspect = if inner.height() > 0.0 {
+                inner.width() / inner.height()
+            } else {
+                1.0
+            };
+            if (box_aspect - tex_aspect).abs() <= 0.12 {
+                egui::Image::from_texture((tex_id, inner.size()))
+                    .tint(Color32::WHITE)
+                    .corner_radius(inner_radius)
+                    .paint_at(ui, inner);
+            } else {
+                draw_cover_image_clipped(
+                    ui,
+                    inner,
+                    inner_radius,
+                    tex_id,
+                    tex_size,
+                    params.top_bias,
+                    Color32::WHITE,
+                );
+            }
+        } else {
+            draw_cover_image_clipped(
+                ui,
+                inner,
+                inner_radius,
+                tex_id,
+                tex_size,
+                params.top_bias,
+                Color32::WHITE,
+            );
+        }
     } else if params.interactive {
         if params.size.y >= 80.0 {
             ui.painter().text(
@@ -378,9 +728,14 @@ fn draw_slot_box(
             action = ImageSlotAction::Cleared;
         }
 
-        response.on_hover_text(
-            "Left-click to choose photo\nRight-click to clear\nOr drag & drop an image file",
-        );
+        let tooltip = if params.filename.is_some() && params.catalog_key.is_some() {
+            "Left-click to replace custom photo\nRight-click to revert to default artwork\nOr drag & drop an image file"
+        } else if params.catalog_key.is_some() {
+            "Left-click to set a custom photo override\nOr drag & drop an image file"
+        } else {
+            "Left-click to choose photo\nRight-click to clear\nOr drag & drop an image file"
+        };
+        response.on_hover_text(tooltip);
     } else if let Some(tip) = params.fixed_tooltip {
         response.on_hover_text(tip);
     }
@@ -388,7 +743,27 @@ fn draw_slot_box(
     ImageSlotOutcome { action, is_hovered }
 }
 
-fn compute_cover_uv(tex_size: egui::Vec2, box_size: egui::Vec2, top_bias: bool) -> egui::Rect {
+/// Paints a texture scaled to cover `rect` with rounded corners and tint.
+pub fn draw_cover_image_clipped(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    radius: CornerRadius,
+    tex_id: egui::TextureId,
+    tex_size: egui::Vec2,
+    top_bias: bool,
+    tint: Color32,
+) {
+    let uv = compute_cover_uv(tex_size, rect.size(), top_bias);
+    egui::Image::from_texture((tex_id, rect.size()))
+        .uv(uv)
+        .tint(tint)
+        .corner_radius(radius)
+        .paint_at(ui, rect);
+}
+
+/// Computes normalized UV coordinates that cover `box_size` without distortion.
+#[must_use]
+pub fn compute_cover_uv(tex_size: egui::Vec2, box_size: egui::Vec2, top_bias: bool) -> egui::Rect {
     if tex_size.x <= 0.0 || tex_size.y <= 0.0 || box_size.x <= 0.0 || box_size.y <= 0.0 {
         return egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     }

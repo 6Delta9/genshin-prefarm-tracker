@@ -6,3 +6,4 @@
 pub mod domain;
 pub mod storage;
 pub mod ui;
+pub mod updater;

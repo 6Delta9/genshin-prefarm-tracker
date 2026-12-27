@@ -1,0 +1,73 @@
+Genshin Impact Offline Catalog Sync Report (v2.2.0)
+===================================================
+Characters included      : 131
+Weapons included         : 246 (3★–5★)
+Unique mats packed       : 483 / 483
+Portraits packed         : 131 / 131
+Transparent RGBA art     : 131 / 131
+Weapon icons packed      : 246 / 246
+Total pack entries       : 860
+Encoding settings        : portraits: 256x256 RGBA WebP q88, icons: 96x96 RGBA WebP q84
+mystic_enhancement_ore   : 17,927 bytes (128x128 RGBA PNG)
+catalog.json size        : 736,990 bytes (719.7 KiB)
+catalog_pack.bin         : 5,519,678 bytes (5.26 MiB)
+Enka portrait fallbacks  : 0
+Missing assets           : 0
+Incomplete concrete char : 0
+Incomplete weapons       : 1
+
+Exclusions & Deduplication:
+  - Deduplicated Female Traveler variant: 10000007-anemo (Traveler, element=Anemo)
+  - Deduplicated Female Traveler variant: 10000007-cryo (Traveler, element=Cryo)
+  - Deduplicated Female Traveler variant: 10000007-dendro (Traveler, element=Dendro)
+  - Deduplicated Female Traveler variant: 10000007-electro (Traveler, element=Electro)
+  - Deduplicated Female Traveler variant: 10000007-geo (Traveler, element=Geo)
+  - Deduplicated Female Traveler variant: 10000007-hydro (Traveler, element=Hydro)
+  - Deduplicated Female Traveler variant: 10000007-pyro (Traveler, element=Pyro)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 310001 (Serpent Devourer)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 310002 (Serpent Devourer - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 310003 (Golden Bough of Nemorensis)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 310004 (Golden Bough of Nemorensis - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 320001 (Ardent Storm)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 320002 (Ardent Storm - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 320003 (Silver Radiance of Gradlon)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 320004 (Silver Radiance of Gradlon - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 330001 (Shattered Moon)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 330002 (Shattered Moon - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 330003 (Starlight of Fylkir)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 330004 (Starlight of Fylkir - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 340001 (Hallowed Fetters)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 340002 (Hallowed Fetters - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 340003 (Dawnstar of Shahar)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 340004 (Dawnstar of Shahar - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 350001 (Starpiercer)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 350002 (Starpiercer - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 350003 (Yayu)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 350004 (Yayu - Sublimation)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 380001 (Phantasmal Gift: Star Omen)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 380002 (Super Awesome Magic Key)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 380003 (A Touch of Frost in Scorching Summer!)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 390001 (Unbreakable: Durandarte)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 390002 (Exaiphanes Blade: First Light)
+  - Excluded cosmetic weapon skin (isWeaponSkin=true): 390003 (Exaiphanes Blade: Brilliance)
+  - Excluded non-elemental UGC mannequin: 10000117 (Manekin)
+  - Excluded non-elemental UGC mannequin: 10000118 (Manekina)
+
+Poster Fallbacks (gi.yatta.moe UI icon instead of enka.network 32-bit RGBA):
+  (none)
+
+Character Material Mapping Notes:
+  - char 10000005-anemo (Traveler (Anemo)): Traveler cycles 3 regional book series; recorded primary trio
+  - char 10000005-cryo (Traveler (Cryo)): Traveler cycles 3 regional book series; recorded primary trio
+  - char 10000005-dendro (Traveler (Dendro)): Traveler cycles 3 regional book series; recorded primary trio
+  - char 10000005-electro (Traveler (Electro)): Traveler cycles 3 regional book series; recorded primary trio
+  - char 10000005-geo (Traveler (Geo)): Traveler cycles 3 regional book series; recorded primary trio
+  - char 10000005-hydro (Traveler (Hydro)): Traveler cycles 3 regional book series; recorded primary trio
+  - char 10000005-pyro (Traveler (Pyro)): Traveler cycles 3 regional book series; recorded primary trio
+
+Weapon Material Mapping Notes:
+  - wpn 11521 (Exaiphanes Blade): Incomplete weapon material mapping: domain_materials(0), elite_drops(0), common_drops(0)
+  - wpn 11521 (Exaiphanes Blade): Non-standard weapon promote layout (elite=[], common=[])
+
+Missing Assets:
+  (none)
