@@ -334,10 +334,6 @@ impl eframe::App for TrackerApp {
                 if let Some(name) = catalog_actions.added_character_name {
                     self.show_toast(ui.ctx(), format!("Added {name} to My Characters"));
                 }
-                if let Some(id) = catalog_actions.open_character_id {
-                    self.state.active_profile_mut().selected_id = Some(id);
-                    self.active_view = sidebar::ActiveView::CharacterDetail(id);
-                }
                 if let Some(cid) = catalog_actions.set_as_profile_char_id {
                     self.appearance_modal.open_for(cid);
                 }

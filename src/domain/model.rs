@@ -1423,6 +1423,10 @@ const fn default_true() -> bool {
     true
 }
 
+const fn default_materials_ui_scale() -> f32 {
+    TrackerState::DEFAULT_MATERIALS_UI_SCALE
+}
+
 /// Persisted root application state (schema v2 with multi-profile support).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TrackerState {
@@ -1431,7 +1435,29 @@ pub struct TrackerState {
     pub next_profile_id: u64,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_materials_ui_scale")]
+    pub materials_ui_scale: f32,
     pub profiles: Vec<ProfileData>,
+}
+
+impl TrackerState {
+    /// Default UI scale for Character Materials only (`1.25` = +25% larger).
+    pub const DEFAULT_MATERIALS_UI_SCALE: f32 = 1.25;
+    /// Minimum allowed UI scale for Character Materials (`100%`).
+    pub const MIN_MATERIALS_UI_SCALE: f32 = 1.00;
+    /// Maximum allowed UI scale for Character Materials (`175%`).
+    pub const MAX_MATERIALS_UI_SCALE: f32 = 1.75;
+
+    /// Clamps the Character Materials UI scale to [`Self::MIN_MATERIALS_UI_SCALE`]..=[`Self::MAX_MATERIALS_UI_SCALE`],
+    /// replacing `NaN` with [`Self::DEFAULT_MATERIALS_UI_SCALE`].
+    #[must_use]
+    pub fn clamp_materials_ui_scale(scale: f32) -> f32 {
+        if scale.is_nan() {
+            Self::DEFAULT_MATERIALS_UI_SCALE
+        } else {
+            scale.clamp(Self::MIN_MATERIALS_UI_SCALE, Self::MAX_MATERIALS_UI_SCALE)
+        }
+    }
 }
 
 impl Default for TrackerState {
@@ -1441,6 +1467,7 @@ impl Default for TrackerState {
             active_profile_id: 1,
             next_profile_id: 2,
             auto_check_updates: true,
+            materials_ui_scale: Self::DEFAULT_MATERIALS_UI_SCALE,
             profiles: vec![ProfileData::default()],
         }
     }
@@ -1456,6 +1483,8 @@ struct RawTrackerState {
     next_profile_id: Option<u64>,
     #[serde(default = "default_true")]
     auto_check_updates: bool,
+    #[serde(default = "default_materials_ui_scale")]
+    materials_ui_scale: f32,
     #[serde(default)]
     profiles: Vec<ProfileData>,
     // Legacy v1 fields
@@ -1492,6 +1521,7 @@ impl<'de> Deserialize<'de> for TrackerState {
                 active_profile_id,
                 next_profile_id,
                 auto_check_updates: raw.auto_check_updates,
+                materials_ui_scale: Self::clamp_materials_ui_scale(raw.materials_ui_scale),
                 profiles: raw.profiles,
             });
         }
@@ -1517,6 +1547,7 @@ impl<'de> Deserialize<'de> for TrackerState {
             active_profile_id: 1,
             next_profile_id: 2,
             auto_check_updates: raw.auto_check_updates,
+            materials_ui_scale: Self::clamp_materials_ui_scale(raw.materials_ui_scale),
             profiles: vec![migrated],
         })
     }
@@ -2539,5 +2570,53 @@ mod tests {
         assert_eq!(plan.art_framing, None);
         let eff = plan.effective_framing(&super::super::catalog::GameCatalog::default());
         assert_eq!(eff, ArtworkFraming::default());
+    }
+
+    #[test]
+    fn materials_ui_scale_defaults_clamps_and_deserializes_legacy() {
+        let fresh = TrackerState::default();
+        assert!(
+            (fresh.materials_ui_scale - TrackerState::DEFAULT_MATERIALS_UI_SCALE).abs()
+                < f32::EPSILON
+        );
+        assert!(
+            (TrackerState::clamp_materials_ui_scale(f32::NAN)
+                - TrackerState::DEFAULT_MATERIALS_UI_SCALE)
+                .abs()
+                < f32::EPSILON
+        );
+        assert!(
+            (TrackerState::clamp_materials_ui_scale(0.2) - TrackerState::MIN_MATERIALS_UI_SCALE)
+                .abs()
+                < f32::EPSILON
+        );
+        assert!(
+            (TrackerState::clamp_materials_ui_scale(5.0) - TrackerState::MAX_MATERIALS_UI_SCALE)
+                .abs()
+                < f32::EPSILON
+        );
+
+        let legacy_json = r#"{
+            "version": 2,
+            "active_profile_id": 1,
+            "next_profile_id": 2,
+            "profiles": []
+        }"#;
+        let Ok(state) = serde_json::from_str::<TrackerState>(legacy_json) else {
+            panic!("state JSON without materials_ui_scale should deserialize");
+        };
+        assert!((state.materials_ui_scale - 1.25).abs() < f32::EPSILON);
+
+        let high_json = r#"{
+            "version": 2,
+            "active_profile_id": 1,
+            "next_profile_id": 2,
+            "materials_ui_scale": 9.0,
+            "profiles": []
+        }"#;
+        let Ok(clamped_state) = serde_json::from_str::<TrackerState>(high_json) else {
+            panic!("state JSON with oversized materials_ui_scale should deserialize");
+        };
+        assert!((clamped_state.materials_ui_scale - 1.75).abs() < f32::EPSILON);
     }
 }

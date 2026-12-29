@@ -740,7 +740,24 @@ pub fn draw_copyable_material_name(
     copy_text: &str,
     max_width: Option<f32>,
 ) -> Option<String> {
+    draw_copyable_material_name_scaled(ui, id_salt, display_label, copy_text, max_width, 1.0)
+}
+
+/// Same as [`draw_copyable_material_name`], scaled proportionally by `scale` for enlarged views.
+pub fn draw_copyable_material_name_scaled(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    display_label: &str,
+    copy_text: &str,
+    max_width: Option<f32>,
+    scale: f32,
+) -> Option<String> {
     use std::hash::Hasher as _;
+    let s = if scale.is_nan() {
+        1.0
+    } else {
+        scale.clamp(0.75, 2.0)
+    };
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     id_salt.hash(&mut hasher);
     let copy_id = ui.scope_id().with("copy_feedback").with(hasher.finish());
@@ -755,17 +772,17 @@ pub fn draw_copyable_material_name(
 
     let mut copied_value = None;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().item_spacing.x = 5.0 * s;
 
-        let reserved = if is_copied { 60.0 } else { 22.0 };
+        let reserved = if is_copied { 60.0 * s } else { 22.0 * s };
         let label_text = egui::RichText::new(display_label)
-            .size(13.0)
+            .size(13.0 * s)
             .strong()
             .color(TEXT_PRIMARY);
         let label_resp = if let Some(limit) = max_width {
             let label_max = (limit - reserved).max(32.0);
             ui.add_sized(
-                egui::vec2(label_max, 18.0),
+                egui::vec2(label_max, 18.0 * s),
                 egui::Label::new(label_text)
                     .truncate()
                     .sense(egui::Sense::click()),
@@ -795,44 +812,50 @@ pub fn draw_copyable_material_name(
 
         let icon_clicked = if is_copied {
             let (check_rect, _) =
-                ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.allocate_exact_size(egui::vec2(12.0 * s, 12.0 * s), egui::Sense::hover());
             let c = check_rect.center();
             ui.painter().line_segment(
-                [c + egui::vec2(-4.0, 0.5), c + egui::vec2(-1.0, 3.5)],
-                Stroke::new(1.6, STATUS_DONE),
+                [
+                    c + egui::vec2(-4.0 * s, 0.5 * s),
+                    c + egui::vec2(-s, 3.5 * s),
+                ],
+                Stroke::new(1.6 * s, STATUS_DONE),
             );
             ui.painter().line_segment(
-                [c + egui::vec2(-1.0, 3.5), c + egui::vec2(4.5, -3.0)],
-                Stroke::new(1.6, STATUS_DONE),
+                [
+                    c + egui::vec2(-s, 3.5 * s),
+                    c + egui::vec2(4.5 * s, -3.0 * s),
+                ],
+                Stroke::new(1.6 * s, STATUS_DONE),
             );
             ui.label(
                 egui::RichText::new("Copied")
-                    .size(10.5)
+                    .size(10.5 * s)
                     .strong()
                     .color(STATUS_DONE),
             );
             false
         } else {
             let (btn_rect, btn_resp) =
-                ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                ui.allocate_exact_size(egui::vec2(18.0 * s, 18.0 * s), egui::Sense::click());
             let icon_color = if btn_resp.hovered() {
                 ui.painter().rect_filled(
                     btn_rect,
-                    CornerRadius::same(4),
+                    CornerRadius::same(to_u8_clamped(4.0 * s)),
                     with_alpha(ACCENT_GOLD, 32),
                 );
                 ACCENT_GOLD
             } else {
                 TEXT_MUTED
             };
-            let stroke = Stroke::new(1.15, icon_color);
+            let stroke = Stroke::new(1.15 * s, icon_color);
             let back = egui::Rect::from_center_size(
-                btn_rect.center() + egui::vec2(-1.8, -1.8),
-                egui::vec2(7.0, 8.2),
+                btn_rect.center() + egui::vec2(-1.8 * s, -1.8 * s),
+                egui::vec2(7.0 * s, 8.2 * s),
             );
             let front = egui::Rect::from_center_size(
-                btn_rect.center() + egui::vec2(1.8, 1.8),
-                egui::vec2(7.0, 8.2),
+                btn_rect.center() + egui::vec2(1.8 * s, 1.8 * s),
+                egui::vec2(7.0 * s, 8.2 * s),
             );
             ui.painter()
                 .rect_stroke(back, CornerRadius::same(1), stroke, StrokeKind::Inside);
@@ -1205,15 +1228,38 @@ pub fn draw_progress_bar(ui: &mut egui::Ui, progress: f32, fill_color: Color32, 
 
 /// Draws a small rounded pill badge with tinted background and border.
 pub fn draw_pill_badge(ui: &mut egui::Ui, label: &str, color: Color32) {
+    draw_pill_badge_scaled(ui, label, color, 1.0);
+}
+
+/// Same as [`draw_pill_badge`], scaled proportionally by `scale` for enlarged views.
+pub fn draw_pill_badge_scaled(ui: &mut egui::Ui, label: &str, color: Color32, scale: f32) {
+    let s = if scale.is_nan() {
+        1.0
+    } else {
+        scale.clamp(0.75, 2.0)
+    };
     let bg = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 28);
     let border = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 120);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "scaled badge margin is clamped within i8 bounds"
+    )]
+    let (mx, my) = (
+        (8.0 * s).round().clamp(4.0, 20.0) as i8,
+        (2.0 * s).round().clamp(1.0, 8.0) as i8,
+    );
     egui::Frame::new()
         .fill(bg)
         .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(8, 2))
+        .corner_radius(CornerRadius::same(to_u8_clamped(10.0 * s)))
+        .inner_margin(egui::Margin::symmetric(mx, my))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(label).size(11.0).strong().color(color));
+            ui.label(
+                egui::RichText::new(label)
+                    .size(11.0 * s)
+                    .strong()
+                    .color(color),
+            );
         });
 }
 

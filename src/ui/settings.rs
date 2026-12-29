@@ -136,15 +136,19 @@ pub fn draw_settings_panel(
                     );
                     ui.add_space(16.0);
 
-                    // 3. Updates card.
+                    // 3. Character Materials Display card.
+                    draw_materials_display_card(ui, state, dirty);
+                    ui.add_space(16.0);
+
+                    // 4. Updates card.
                     draw_updates_card(ui, state, updater, update_notes_expanded, dirty);
                     ui.add_space(16.0);
 
-                    // 4. Data & Catalog card.
+                    // 5. Data & Catalog card.
                     draw_data_catalog_card(ui, storage);
                     ui.add_space(16.0);
 
-                    // 5. About card.
+                    // 6. About card.
                     draw_about_card(ui);
                     ui.add_space(20.0);
                 });
@@ -622,6 +626,58 @@ fn cleanup_if_unreferenced(
             storage.delete_image_if_exists(&old);
         }
     }
+}
+
+fn draw_materials_display_card(ui: &mut egui::Ui, state: &mut TrackerState, dirty: &mut bool) {
+    settings_card(
+        ui,
+        "Character Materials Display",
+        "Adjust icons, titles, and stepper controls on Character Materials only (Weapons & Inventory stay unchanged).",
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Materials UI Size")
+                        .size(12.5)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                theme::draw_pill_badge(
+                    ui,
+                    &format!(
+                        "{:.0}%",
+                        TrackerState::clamp_materials_ui_scale(state.materials_ui_scale) * 100.0
+                    ),
+                    theme::ACCENT_GOLD,
+                );
+            });
+            ui.add_space(6.0);
+            let slider_resp = ui.add(
+                egui::Slider::new(
+                    &mut state.materials_ui_scale,
+                    TrackerState::MIN_MATERIALS_UI_SCALE..=TrackerState::MAX_MATERIALS_UI_SCALE,
+                )
+                .step_by(0.05)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+            );
+            if slider_resp.changed() {
+                state.materials_ui_scale =
+                    TrackerState::clamp_materials_ui_scale(state.materials_ui_scale);
+                *dirty = true;
+            }
+
+            ui.add_space(10.0);
+            let is_default = (state.materials_ui_scale - TrackerState::DEFAULT_MATERIALS_UI_SCALE)
+                .abs()
+                < f32::EPSILON;
+            if ui
+                .add_enabled(!is_default, theme::subtle_button("Reset (125%)"))
+                .on_hover_text("Restore the default 125% Character Materials UI size")
+                .clicked()
+            {
+                state.materials_ui_scale = TrackerState::DEFAULT_MATERIALS_UI_SCALE;
+                *dirty = true;
+            }
+        },
+    );
 }
 
 fn draw_updates_card(

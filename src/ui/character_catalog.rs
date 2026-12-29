@@ -106,7 +106,6 @@ impl CharacterLibraryState {
 #[derive(Debug, Clone, Default)]
 pub struct CharacterLibraryActions {
     pub added_character_name: Option<String>,
-    pub open_character_id: Option<u64>,
     pub open_custom_modal: bool,
     pub set_as_profile_char_id: Option<String>,
 }
@@ -135,18 +134,13 @@ pub fn draw_character_library(
                 .iter()
                 .filter(|entry| state.contains_catalog_character(entry))
                 .count();
+            let available_count = catalog.characters.len().saturating_sub(added_count);
 
-            draw_header_bar(
-                ui,
-                catalog.characters.len(),
-                added_count,
-                lib_state,
-                &mut actions,
-            );
+            draw_header_bar(ui, available_count, added_count, lib_state, &mut actions);
 
             ui.add_space(16.0);
 
-            let filtered = collect_filtered_catalog(&catalog.characters, lib_state);
+            let filtered = collect_filtered_catalog(&catalog.characters, state, lib_state);
             let mut add_target: Option<&CatalogCharacter> = None;
 
             egui::ScrollArea::vertical()
@@ -159,6 +153,17 @@ pub fn draw_character_library(
                             "Character catalog is empty.",
                             Some("+ Custom Character"),
                             &mut actions.open_custom_modal,
+                        );
+                        return;
+                    }
+
+                    if available_count == 0 {
+                        let mut unused = false;
+                        draw_message_card(
+                            ui,
+                            "All playable characters have been added to your Profile!",
+                            None,
+                            &mut unused,
                         );
                         return;
                     }
@@ -199,21 +204,15 @@ pub fn draw_character_library(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = gap;
                             for &entry in chunk {
-                                let existing_id = state.find_by_catalog_character(entry);
                                 match draw_catalog_card(
                                     ui,
                                     entry,
-                                    existing_id,
                                     images,
                                     egui::vec2(card_w, card_h),
                                 ) {
                                     CatalogCardEvent::None => {}
-                                    CatalogCardEvent::PrimaryAction => {
-                                        if let Some(id) = existing_id {
-                                            actions.open_character_id = Some(id);
-                                        } else {
-                                            add_target = Some(entry);
-                                        }
+                                    CatalogCardEvent::Add => {
+                                        add_target = Some(entry);
                                     }
                                     CatalogCardEvent::SetAsProfile => {
                                         actions.set_as_profile_char_id = Some(entry.id.clone());
@@ -240,7 +239,7 @@ pub fn draw_character_library(
 
 fn draw_header_bar(
     ui: &mut egui::Ui,
-    total_count: usize,
+    available_count: usize,
     added_count: usize,
     lib_state: &mut CharacterLibraryState,
     actions: &mut CharacterLibraryActions,
@@ -263,7 +262,7 @@ fn draw_header_bar(
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "{total_count} playable characters • {added_count} added"
+                        "{available_count} available • {added_count} in profile"
                     ))
                     .size(12.5)
                     .color(theme::TEXT_SECONDARY),
@@ -389,14 +388,13 @@ fn draw_header_bar(
 
 enum CatalogCardEvent {
     None,
-    PrimaryAction,
+    Add,
     SetAsProfile,
 }
 
 fn draw_catalog_card(
     ui: &mut egui::Ui,
     entry: &CatalogCharacter,
-    existing_id: Option<u64>,
     images: &mut ImageCache,
     size: egui::Vec2,
 ) -> CatalogCardEvent {
@@ -408,7 +406,6 @@ fn draw_catalog_card(
         .animate_bool_responsive(card_id, resp.hovered() || pointer_over_card);
     let card_rect = slot_rect.translate(egui::vec2(0.0, -3.0 * hover_t));
     let radius = CornerRadius::same(12);
-    let is_added = existing_id.is_some();
 
     let elem_color = theme::element_color(entry.element);
     let tex = if ui.is_rect_visible(slot_rect) {
@@ -418,11 +415,7 @@ fn draw_catalog_card(
     } else {
         None
     };
-    let tint = if is_added {
-        theme::lerp_color(Color32::from_rgb(220, 226, 234), Color32::WHITE, hover_t)
-    } else {
-        theme::lerp_color(Color32::from_rgb(242, 242, 248), Color32::WHITE, hover_t)
-    };
+    let tint = theme::lerp_color(Color32::from_rgb(242, 242, 248), Color32::WHITE, hover_t);
 
     paint_character_card_base(
         ui,
@@ -439,48 +432,7 @@ fn draw_catalog_card(
         },
     );
 
-    // Status pill: crisp green "Added" badge if tracked, or hover gold "+ Add to My Characters".
-    if is_added {
-        let badge_rect = egui::Rect::from_center_size(
-            egui::pos2(card_rect.center().x, card_rect.min.y + 49.0),
-            egui::vec2(72.0, 22.0),
-        );
-        ui.painter().rect_filled(
-            badge_rect,
-            CornerRadius::same(11),
-            Color32::from_rgba_unmultiplied(0x11, 0x26, 0x1D, 226),
-        );
-        ui.painter().rect_stroke(
-            badge_rect,
-            CornerRadius::same(11),
-            Stroke::new(1.0, theme::STATUS_DONE),
-            StrokeKind::Inside,
-        );
-        let cx = badge_rect.min.x + 12.0;
-        let cy = badge_rect.center().y;
-        let check_stroke = Stroke::new(1.7, theme::STATUS_DONE);
-        ui.painter().line_segment(
-            [
-                egui::pos2(cx - 3.2, cy + 0.2),
-                egui::pos2(cx - 0.6, cy + 3.0),
-            ],
-            check_stroke,
-        );
-        ui.painter().line_segment(
-            [
-                egui::pos2(cx - 0.6, cy + 3.0),
-                egui::pos2(cx + 4.2, cy - 3.0),
-            ],
-            check_stroke,
-        );
-        ui.painter().text(
-            egui::pos2(badge_rect.center().x + 6.0, badge_rect.center().y),
-            egui::Align2::CENTER_CENTER,
-            "Added",
-            egui::FontId::proportional(10.5),
-            theme::STATUS_DONE,
-        );
-    } else if hover_t > 0.05 {
+    if hover_t > 0.05 {
         let alpha = alpha_unit(hover_t * 0.94);
         let pill_w = (card_rect.width() - 20.0).min(156.0);
         let pill_rect = egui::Rect::from_center_size(
@@ -585,20 +537,8 @@ fn draw_catalog_card(
     );
 
     // Border highlight.
-    let active_border = if is_added {
-        theme::with_alpha(theme::STATUS_DONE, 180)
-    } else {
-        theme::lerp_color(elem_color, theme::ACCENT_GOLD, 0.4)
-    };
-    let border_col = if is_added {
-        theme::lerp_color(
-            theme::with_alpha(theme::STATUS_DONE, 110),
-            active_border,
-            hover_t,
-        )
-    } else {
-        theme::lerp_color(theme::HAIRLINE_LIGHT, active_border, hover_t)
-    };
+    let active_border = theme::lerp_color(elem_color, theme::ACCENT_GOLD, 0.4);
+    let border_col = theme::lerp_color(theme::HAIRLINE_LIGHT, active_border, hover_t);
     ui.painter().rect_stroke(
         card_rect,
         radius,
@@ -613,15 +553,11 @@ fn draw_catalog_card(
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let clicked = if is_added {
-        resp.on_hover_text(format!("Open {}'s tracker page", entry.name))
-            .clicked()
-    } else {
-        resp.on_hover_text(format!("Add {} to My Characters", entry.name))
-            .clicked()
-    };
-    if clicked {
-        CatalogCardEvent::PrimaryAction
+    if resp
+        .on_hover_text(format!("Add {} to My Characters", entry.name))
+        .clicked()
+    {
+        CatalogCardEvent::Add
     } else {
         CatalogCardEvent::None
     }
@@ -687,13 +623,15 @@ fn draw_message_card(
 
 fn collect_filtered_catalog<'a>(
     characters: &'a [CatalogCharacter],
+    state: &TrackerState,
     lib_state: &CharacterLibraryState,
 ) -> Vec<&'a CatalogCharacter> {
     let query = lib_state.search.trim().to_ascii_lowercase();
     let mut items: Vec<&CatalogCharacter> = characters
         .iter()
         .filter(|entry| {
-            lib_state.rarity.matches(entry.is_five_star)
+            !state.contains_catalog_character(entry)
+                && lib_state.rarity.matches(entry.is_five_star)
                 && lib_state.element.is_none_or(|elem| entry.element == elem)
                 && lib_state
                     .weapon_type
@@ -740,4 +678,33 @@ fn collect_filtered_catalog<'a>(
 )]
 fn alpha_unit(t: f32) -> u8 {
     (t.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn added_characters_disappear_from_library_and_reappear_when_removed() {
+        let catalog = embedded_catalog();
+        assert!(catalog.characters.len() >= 2);
+        let first = &catalog.characters[0];
+
+        let mut state = TrackerState::default();
+        let lib_state = CharacterLibraryState::default();
+
+        let initial = collect_filtered_catalog(&catalog.characters, &state, &lib_state);
+        assert!(initial.iter().any(|c| c.id == first.id));
+
+        let Some(added_id) = state.add_from_catalog(first) else {
+            panic!("expected first character to be added");
+        };
+        let after_add = collect_filtered_catalog(&catalog.characters, &state, &lib_state);
+        assert!(!after_add.iter().any(|c| c.id == first.id));
+        assert_eq!(after_add.len(), initial.len() - 1);
+
+        assert!(state.remove_character(added_id).is_some());
+        let after_remove = collect_filtered_catalog(&catalog.characters, &state, &lib_state);
+        assert!(after_remove.iter().any(|c| c.id == first.id));
+    }
 }

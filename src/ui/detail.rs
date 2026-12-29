@@ -182,7 +182,7 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> Deta
                     };
 
                     ui.add_space(18.0);
-                    draw_section_label(ui, "ASSIGNED WEAPON");
+                    draw_section_label(ui, "ASSIGNED WEAPON", 1.0);
                     let wpn_outcome = draw_weapon_section(
                         ui,
                         ctx.state.active_profile_mut(),
@@ -200,14 +200,16 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> Deta
                     }
 
                     ui.add_space(18.0);
-                    draw_section_label(ui, "PROGRESSION TARGETS");
+                    draw_section_label(ui, "PROGRESSION TARGETS", 1.0);
                     {
+                        let materials_scale =
+                            TrackerState::clamp_materials_ui_scale(ctx.state.materials_ui_scale);
                         let plan = &mut ctx.state.active_profile_mut().characters[plan_idx];
                         draw_targets_strip(ui, plan, ctx.dirty);
                         ui.add_space(18.0);
-                        draw_section_label(ui, "REQUIRED MATERIALS");
-                        draw_filter_bar(ui, &mut ctx.view_state.filter);
-                        ui.add_space(10.0);
+                        draw_section_label(ui, "REQUIRED MATERIALS", materials_scale);
+                        draw_filter_bar(ui, &mut ctx.view_state.filter, materials_scale);
+                        ui.add_space(10.0 * materials_scale);
 
                         let req = plan.requirements();
                         let char_id_key = char_id.to_string();
@@ -242,6 +244,7 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> Deta
                                     needed: &needed,
                                     eval: &eval,
                                     allow_drop: true,
+                                    ui_scale: materials_scale,
                                 },
                                 ctx.images,
                                 ctx.storage,
@@ -253,7 +256,7 @@ pub fn draw_detail_panel(ui: &mut egui::Ui, ctx: &mut DetailContext<'_>) -> Deta
                             ) {
                                 actions.copied_material_name = Some(copied);
                             }
-                            ui.add_space(16.0);
+                            ui.add_space(16.0 * materials_scale);
                         }
 
                         if !any_shown {
@@ -560,6 +563,7 @@ fn draw_weapon_section(
                         needed: &needed,
                         eval: &eval,
                         allow_drop: false,
+                        ui_scale: 1.0,
                     },
                     images,
                     storage,
@@ -664,14 +668,14 @@ fn draw_weapon_targets_row(
     });
 }
 
-fn draw_section_label(ui: &mut egui::Ui, label: &str) {
+fn draw_section_label(ui: &mut egui::Ui, label: &str, scale: f32) {
     ui.label(
         egui::RichText::new(label)
-            .size(10.5)
+            .size(10.5 * scale)
             .strong()
             .color(theme::TEXT_MUTED),
     );
-    ui.add_space(4.0);
+    ui.add_space(4.0 * scale);
 }
 
 #[expect(
@@ -835,24 +839,44 @@ fn draw_header_band(
 
                     ui.add_space(20.0);
 
-                    let farmable_pct = format!(
-                        "{:.0}%",
-                        (summary.farmable_progress * 100.0).clamp(0.0, 100.0)
-                    );
-                    let total_pct =
-                        format!("{:.0}%", (summary.total_progress * 100.0).clamp(0.0, 100.0));
+                    let (farmable_prog, total_prog, farmable_label, total_label, total_color) =
+                        if plan.is_built {
+                            (
+                                1.0_f32,
+                                1.0_f32,
+                                "Farmable Now: 100% (Built)".to_owned(),
+                                "Overall Total: 100%".to_owned(),
+                                theme::STATUS_DONE,
+                            )
+                        } else {
+                            let farmable_pct = format!(
+                                "{:.0}%",
+                                (summary.farmable_progress * 100.0).clamp(0.0, 100.0)
+                            );
+                            let total_pct = format!(
+                                "{:.0}%",
+                                (summary.total_progress * 100.0).clamp(0.0, 100.0)
+                            );
+                            (
+                                summary.farmable_progress,
+                                summary.total_progress,
+                                format!(
+                                    "Farmable Now: {farmable_pct} ({}/{} groups)",
+                                    summary.farmable_done_groups, summary.farmable_total_groups
+                                ),
+                                format!("Overall Total: {total_pct}"),
+                                theme::STATUS_CRAFT,
+                            )
+                        };
 
                     ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "Farmable Now: {farmable_pct} ({}/{} groups)",
-                                summary.farmable_done_groups, summary.farmable_total_groups
-                            ))
-                            .size(12.5)
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
+                            egui::RichText::new(farmable_label)
+                                .size(12.5)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
                         );
-                        if summary.hidden_group_count > 0 {
+                        if !plan.is_built && summary.hidden_group_count > 0 {
                             theme::draw_pill_badge(
                                 ui,
                                 &format!("{} Hidden TBD", summary.hidden_group_count),
@@ -863,8 +887,8 @@ fn draw_header_band(
                     ui.add_space(2.0);
                     theme::draw_progress_bar(
                         ui,
-                        summary.farmable_progress,
-                        if summary.farmable_progress >= 1.0 - f32::EPSILON {
+                        farmable_prog,
+                        if farmable_prog >= 1.0 - f32::EPSILON {
                             theme::STATUS_DONE
                         } else {
                             theme::ACCENT_GOLD
@@ -875,12 +899,12 @@ fn draw_header_band(
                     ui.add_space(12.0);
 
                     ui.label(
-                        egui::RichText::new(format!("Overall Total: {total_pct}"))
+                        egui::RichText::new(total_label)
                             .size(11.5)
                             .color(theme::TEXT_SECONDARY),
                     );
                     ui.add_space(2.0);
-                    theme::draw_progress_bar(ui, summary.total_progress, theme::STATUS_CRAFT, 6.0);
+                    theme::draw_progress_bar(ui, total_prog, total_color, 6.0);
                 });
             });
 
@@ -1353,8 +1377,9 @@ fn draw_talent_picker(
         });
 }
 
-fn draw_filter_bar(ui: &mut egui::Ui, filter: &mut MaterialFilter) {
+fn draw_filter_bar(ui: &mut egui::Ui, filter: &mut MaterialFilter, scale: f32) {
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0 * scale, 6.0 * scale);
         for mode in MaterialFilter::ALL {
             let active = *filter == mode;
             let fill = if active {
@@ -1368,17 +1393,24 @@ fn draw_filter_bar(ui: &mut egui::Ui, filter: &mut MaterialFilter) {
                 Stroke::new(1.0, theme::HAIRLINE_LIGHT)
             };
             let text = egui::RichText::new(mode.label())
-                .size(12.0)
+                .size(12.0 * scale)
                 .strong()
                 .color(if active {
                     theme::ACCENT_GOLD
                 } else {
                     theme::TEXT_SECONDARY
                 });
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "scaled corner radius is positive and bounded well below u8::MAX"
+            )]
+            let radius = (12.0 * scale).round().clamp(6.0, 24.0) as u8;
             let btn = egui::Button::new(text)
                 .fill(fill)
                 .stroke(stroke)
-                .corner_radius(CornerRadius::same(12));
+                .corner_radius(CornerRadius::same(radius))
+                .min_size(egui::vec2(0.0, 24.0 * scale));
             if ui.add(btn).clicked() {
                 *filter = mode;
             }
@@ -1395,6 +1427,7 @@ struct GroupCardParams<'a> {
     needed: &'a [u32],
     eval: &'a crate::domain::crafting::GroupEvaluation,
     allow_drop: bool,
+    ui_scale: f32,
 }
 
 #[expect(
@@ -1421,7 +1454,20 @@ fn draw_group_card(
         needed,
         eval,
         allow_drop,
+        ui_scale,
     } = params;
+
+    let s = if ui_scale.is_nan() {
+        1.0
+    } else {
+        ui_scale.clamp(1.0, 1.75)
+    };
+    let icon_size = (38.0 * s).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "card inner margin is clamped cleanly within i8 range"
+    )]
+    let card_margin = (12.0 * s).round().clamp(10.0, 24.0) as i8;
 
     let mut copied_name = None;
 
@@ -1440,28 +1486,29 @@ fn draw_group_card(
         .fill(card_fill)
         .stroke(card_stroke)
         .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(12))
+        .inner_margin(egui::Margin::same(card_margin))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0 * s;
                 if let Some(fixed_name) = group.id.fixed_display_name(element) {
                     ui.label(
                         egui::RichText::new(fixed_name)
-                            .size(14.0)
+                            .size(14.0 * s)
                             .strong()
                             .color(theme::TEXT_PRIMARY),
                     );
                     if group.id == MaterialGroupId::ElementalGems && element == Element::Unknown {
                         ui.label(
                             egui::RichText::new("(select element above)")
-                                .size(12.0)
+                                .size(12.0 * s)
                                 .color(theme::TEXT_MUTED),
                         );
                     }
                 } else {
                     let name_edit = egui::TextEdit::singleline(&mut group.custom_name)
-                        .desired_width(220.0)
-                        .font(egui::FontId::proportional(14.0));
+                        .desired_width(220.0 * s)
+                        .font(egui::FontId::proportional(14.0 * s));
                     if ui.add(name_edit).changed() {
                         *dirty = true;
                     }
@@ -1479,7 +1526,7 @@ fn draw_group_card(
                         theme::ACCENT_GOLD,
                     )
                 };
-                theme::draw_pill_badge(ui, &status_text, status_color);
+                theme::draw_pill_badge_scaled(ui, &status_text, status_color, s);
 
                 let show_hide_toggle = group.hidden
                     || !group.id.is_fixed()
@@ -1487,7 +1534,16 @@ fn draw_group_card(
                 if show_hide_toggle && allow_drop {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let toggle_label = if group.hidden { "Unhide" } else { "Hide (TBD)" };
-                        if ui.small_button(toggle_label).clicked() {
+                        let btn = egui::Button::new(
+                            egui::RichText::new(toggle_label)
+                                .size(12.0 * s)
+                                .color(theme::TEXT_SECONDARY),
+                        )
+                        .fill(theme::GLASS_INPUT)
+                        .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(egui::vec2(0.0, 24.0 * s));
+                        if ui.add(btn).clicked() {
                             group.hidden = !group.hidden;
                             *dirty = true;
                         }
@@ -1495,48 +1551,50 @@ fn draw_group_card(
                 }
             });
 
-            ui.add_space(6.0);
+            ui.add_space(6.0 * s);
 
             if group.hidden {
-                draw_hidden_group_body(ui, group, needed, dirty);
+                draw_hidden_group_body(ui, group, needed, dirty, s);
                 return;
             }
 
-            if ui.available_width() >= 700.0 {
+            let wrap_threshold = 560.0 + 180.0 * s;
+            let mat_col_w = (MATERIAL_COL_WIDTH * s).min((ui.available_width() * 0.30).max(170.0));
+            if ui.available_width() >= wrap_threshold {
                 ui.horizontal(|ui| {
-                    ui.add_space(46.0);
+                    ui.add_space(icon_size + 8.0 * s);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(MATERIAL_COL_WIDTH, 16.0),
+                        egui::vec2(mat_col_w, 16.0 * s),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.set_min_width(MATERIAL_COL_WIDTH);
+                            ui.set_min_width(mat_col_w);
                             ui.label(
                                 egui::RichText::new("Material")
-                                    .size(11.0)
+                                    .size(11.0 * s)
                                     .color(theme::TEXT_MUTED),
                             );
                         },
                     );
                     ui.label(
                         egui::RichText::new("Owned")
-                            .size(11.0)
+                            .size(11.0 * s)
                             .color(theme::TEXT_MUTED),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new("Remaining / Status")
-                                .size(11.0)
+                                .size(11.0 * s)
                                 .color(theme::TEXT_MUTED),
                         );
-                        ui.add_space(16.0);
+                        ui.add_space(16.0 * s);
                         ui.label(
                             egui::RichText::new("Owned / Required")
-                                .size(11.0)
+                                .size(11.0 * s)
                                 .color(theme::TEXT_MUTED),
                         );
                     });
                 });
-                ui.add_space(2.0);
+                ui.add_space(3.0 * s);
             }
 
             let group_id = group.id;
@@ -1561,6 +1619,9 @@ fn draw_group_card(
                         tier_status,
                         drop_target,
                         allow_drop,
+                        ui_scale: s,
+                        mat_col_w,
+                        wrap_threshold,
                     },
                     images,
                     storage,
@@ -1583,6 +1644,7 @@ fn draw_hidden_group_body(
     group: &mut MaterialGroup,
     needed: &[u32],
     dirty: &mut bool,
+    scale: f32,
 ) {
     let parts: Vec<String> = group
         .slots
@@ -1596,11 +1658,20 @@ fn draw_hidden_group_body(
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(summary_text)
-                .size(12.0)
+                .size(12.0 * scale)
                 .color(theme::TEXT_MUTED),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Unhide & Track").clicked() {
+            let btn = egui::Button::new(
+                egui::RichText::new("Unhide & Track")
+                    .size(12.0 * scale)
+                    .color(theme::TEXT_PRIMARY),
+            )
+            .fill(theme::GLASS_INPUT)
+            .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+            .corner_radius(CornerRadius::same(6))
+            .min_size(egui::vec2(0.0, 24.0 * scale));
+            if ui.add(btn).clicked() {
                 group.hidden = false;
                 *dirty = true;
             }
@@ -1618,6 +1689,9 @@ struct TierRowParams<'a> {
     tier_status: Option<TierStatus>,
     drop_target: DropTarget,
     allow_drop: bool,
+    ui_scale: f32,
+    mat_col_w: f32,
+    wrap_threshold: f32,
 }
 
 struct SlotImageCtx<'a> {
@@ -1655,7 +1729,12 @@ fn draw_tier_row(
         tier_status,
         drop_target,
         allow_drop,
+        ui_scale: s,
+        mat_col_w,
+        wrap_threshold,
     } = params;
+
+    let icon_size = (38.0 * s).round();
 
     let mut media = SlotImageCtx {
         images,
@@ -1668,8 +1747,9 @@ fn draw_tier_row(
     };
 
     let mut copied_name = None;
-    if ui.available_width() < 700.0 {
+    if ui.available_width() < wrap_threshold {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0 * s;
             copied_name = draw_tier_icon_and_label(
                 ui,
                 id_prefix,
@@ -1679,16 +1759,19 @@ fn draw_tier_row(
                 slot,
                 drop_target,
                 allow_drop,
+                s,
+                mat_col_w,
                 &mut media,
             );
-            draw_tier_readout(ui, slot.owned, need, tier_status);
+            draw_tier_readout(ui, slot.owned, need, tier_status, s);
         });
         ui.horizontal(|ui| {
-            ui.add_space(46.0);
-            draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty);
+            ui.add_space(icon_size + 8.0 * s);
+            draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty, s);
         });
     } else {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0 * s;
             copied_name = draw_tier_icon_and_label(
                 ui,
                 id_prefix,
@@ -1698,13 +1781,15 @@ fn draw_tier_row(
                 slot,
                 drop_target,
                 allow_drop,
+                s,
+                mat_col_w,
                 &mut media,
             );
-            draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty);
-            draw_tier_readout(ui, slot.owned, need, tier_status);
+            draw_tier_controls(ui, group_id, &mut slot.owned, need, media.dirty, s);
+            draw_tier_readout(ui, slot.owned, need, tier_status, s);
         });
     }
-    ui.add_space(2.0);
+    ui.add_space(4.0 * s);
     copied_name
 }
 
@@ -1721,8 +1806,11 @@ fn draw_tier_icon_and_label(
     slot: &mut crate::domain::model::MaterialSlot,
     drop_target: DropTarget,
     allow_drop: bool,
+    scale: f32,
+    mat_col_w: f32,
     media: &mut SlotImageCtx<'_>,
 ) -> Option<String> {
+    let icon_size = (38.0 * scale).round();
     let fallback = rarity_fallback_label(slot.rarity);
     let is_fixed = group_id.is_fixed();
     let interactive = !is_fixed && allow_drop;
@@ -1745,7 +1833,7 @@ fn draw_tier_icon_and_label(
             } else {
                 slot.catalog_icon_key.as_deref()
             },
-            size: 38.0,
+            size: icon_size,
             interactive,
             drop_highlighted: interactive && media.active_drop_target == Some(drop_target),
             fixed_tooltip: if is_fixed {
@@ -1773,16 +1861,17 @@ fn draw_tier_icon_and_label(
     let copy_name = canonical_material_copy_name(group_id, element, &slot.label);
     let mut copied = None;
     ui.allocate_ui_with_layout(
-        egui::vec2(MATERIAL_COL_WIDTH, 24.0),
+        egui::vec2(mat_col_w, 24.0 * scale),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.set_min_width(MATERIAL_COL_WIDTH);
-            copied = theme::draw_copyable_material_name(
+            ui.set_min_width(mat_col_w);
+            copied = theme::draw_copyable_material_name_scaled(
                 ui,
                 ("mat_copy", id_prefix, slot_idx),
                 &slot.label,
                 &copy_name,
-                Some(185.0),
+                Some((mat_col_w - 4.0).max(80.0)),
+                scale,
             );
         },
     );
@@ -1816,36 +1905,67 @@ fn draw_tier_controls(
     owned: &mut u32,
     need: u32,
     dirty: &mut bool,
+    scale: f32,
 ) {
     let speed = if group_id == MaterialGroupId::Mora {
         1_000.0
     } else {
         1.0
     };
-    if ui
-        .add(
-            egui::DragValue::new(owned)
-                .range(0..=99_999_999)
-                .speed(speed),
+    ui.scope(|ui| {
+        let style = ui.style_mut();
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::proportional(13.0 * scale),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::proportional(12.5 * scale),
+        );
+        style.spacing.interact_size = egui::vec2(52.0 * scale, 26.0 * scale);
+        style.spacing.item_spacing.x = 6.0 * scale;
+
+        if ui
+            .add(
+                egui::DragValue::new(owned)
+                    .range(0..=99_999_999)
+                    .speed(speed),
+            )
+            .changed()
+        {
+            *dirty = true;
+        }
+
+        draw_steppers(ui, group_id, owned, dirty, scale);
+
+        let done_btn = egui::Button::new(
+            egui::RichText::new("✓")
+                .size(12.5 * scale)
+                .strong()
+                .color(theme::STATUS_DONE),
         )
-        .changed()
-    {
-        *dirty = true;
-    }
-
-    draw_steppers(ui, group_id, owned, dirty);
-
-    if ui
-        .small_button("✓")
-        .on_hover_text("Set owned to exact needed")
-        .clicked()
-    {
-        *owned = need;
-        *dirty = true;
-    }
+        .fill(theme::with_alpha(theme::STATUS_DONE, 26))
+        .stroke(Stroke::new(1.0, theme::with_alpha(theme::STATUS_DONE, 120)))
+        .corner_radius(CornerRadius::same(6))
+        .min_size(egui::vec2(30.0 * scale, 26.0 * scale));
+        if ui
+            .add(done_btn)
+            .on_hover_text("Set owned to exact needed")
+            .clicked()
+        {
+            *owned = need;
+            *dirty = true;
+        }
+    });
 }
 
-fn draw_tier_readout(ui: &mut egui::Ui, owned: u32, need: u32, tier_status: Option<TierStatus>) {
+fn draw_tier_readout(
+    ui: &mut egui::Ui,
+    owned: u32,
+    need: u32,
+    tier_status: Option<TierStatus>,
+    scale: f32,
+) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if let Some(status) = tier_status {
             let (craft_text, craft_color) = if status.is_satisfied {
@@ -1875,10 +1995,10 @@ fn draw_tier_readout(ui: &mut egui::Ui, owned: u32, need: u32, tier_status: Opti
 
             ui.label(
                 egui::RichText::new(craft_text)
-                    .size(11.5)
+                    .size(11.5 * scale)
                     .color(craft_color),
             );
-            ui.add_space(10.0);
+            ui.add_space(10.0 * scale);
         }
 
         let count_color = if tier_status.is_some_and(|t| t.is_satisfied) {
@@ -1892,14 +2012,20 @@ fn draw_tier_readout(ui: &mut egui::Ui, owned: u32, need: u32, tier_status: Opti
                 format_number(owned),
                 format_number(need)
             ))
-            .size(12.5)
+            .size(12.5 * scale)
             .strong()
             .color(count_color),
         );
     });
 }
 
-fn draw_steppers(ui: &mut egui::Ui, group_id: MaterialGroupId, owned: &mut u32, dirty: &mut bool) {
+fn draw_steppers(
+    ui: &mut egui::Ui,
+    group_id: MaterialGroupId,
+    owned: &mut u32,
+    dirty: &mut bool,
+    scale: f32,
+) {
     let steps: &[(&str, i32)] = match group_id {
         MaterialGroupId::Mora => &[
             ("-50k", -50_000),
@@ -1915,7 +2041,17 @@ fn draw_steppers(ui: &mut egui::Ui, group_id: MaterialGroupId, owned: &mut u32, 
     };
 
     for &(label, delta) in steps {
-        if ui.small_button(label).clicked() {
+        let btn = egui::Button::new(
+            egui::RichText::new(label)
+                .size(12.5 * scale)
+                .strong()
+                .color(theme::TEXT_PRIMARY),
+        )
+        .fill(theme::GLASS_INPUT)
+        .stroke(Stroke::new(1.0, theme::HAIRLINE_LIGHT))
+        .corner_radius(CornerRadius::same(6))
+        .min_size(egui::vec2(30.0 * scale, 26.0 * scale));
+        if ui.add(btn).clicked() {
             if delta < 0 {
                 *owned = owned.saturating_sub(delta.unsigned_abs());
             } else {

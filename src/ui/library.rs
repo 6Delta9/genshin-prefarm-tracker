@@ -977,8 +977,9 @@ fn draw_poster_card(
 
     // Bottom overlay metadata via new_child.
     let summary = character.progress_summary();
-    let pct = (summary.farmable_progress * 100.0).clamp(0.0, 100.0);
-    let bar_color = if character.is_built || summary.farmable_progress >= 1.0 - f32::EPSILON {
+    let progress = display_progress(character);
+    let pct = (progress * 100.0).clamp(0.0, 100.0);
+    let bar_color = if character.is_built || progress >= 1.0 - f32::EPSILON {
         theme::STATUS_DONE
     } else {
         theme::lerp_color(elem_color, theme::ACCENT_GOLD, 0.25)
@@ -1016,7 +1017,7 @@ fn draw_poster_card(
     bottom_ui.horizontal(|ui| {
         let bar_w = (ui.available_width() - 36.0).max(40.0);
         ui.allocate_ui(egui::vec2(bar_w, 5.0), |ui| {
-            theme::draw_progress_bar(ui, summary.farmable_progress, bar_color, 5.0);
+            theme::draw_progress_bar(ui, progress, bar_color, 5.0);
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
@@ -1129,8 +1130,8 @@ fn collect_filtered_sorted_ids(chars: &[CharacterPlan], view: &LibraryViewState)
         }
         CharacterSort::ProgressHigh => {
             items.sort_by(|a, b| {
-                let pa = a.progress_summary().farmable_progress;
-                let pb = b.progress_summary().farmable_progress;
+                let pa = display_progress(a);
+                let pb = display_progress(b);
                 match pb.partial_cmp(&pa) {
                     Some(Ordering::Equal) | None => cmp_name_then_id(a, b),
                     Some(ord) => ord,
@@ -1139,8 +1140,8 @@ fn collect_filtered_sorted_ids(chars: &[CharacterPlan], view: &LibraryViewState)
         }
         CharacterSort::ProgressLow => {
             items.sort_by(|a, b| {
-                let pa = a.progress_summary().farmable_progress;
-                let pb = b.progress_summary().farmable_progress;
+                let pa = display_progress(a);
+                let pb = display_progress(b);
                 match pa.partial_cmp(&pb) {
                     Some(Ordering::Equal) | None => cmp_name_then_id(a, b),
                     Some(ord) => ord,
@@ -1150,6 +1151,14 @@ fn collect_filtered_sorted_ids(chars: &[CharacterPlan], view: &LibraryViewState)
     }
 
     items.into_iter().map(|c| c.id).collect()
+}
+
+fn display_progress(character: &CharacterPlan) -> f32 {
+    if character.is_built {
+        1.0
+    } else {
+        character.progress_summary().farmable_progress
+    }
 }
 
 fn cmp_name_then_id(a: &CharacterPlan, b: &CharacterPlan) -> Ordering {
@@ -1254,8 +1263,8 @@ mod tests {
         assert_eq!(ids(CharacterSort::NameAsc), vec![2, 3, 4, 1]);
         assert_eq!(ids(CharacterSort::Rarity), vec![2, 4, 1, 3]);
         assert_eq!(ids(CharacterSort::Element), vec![3, 4, 2, 1]);
-        assert_eq!(ids(CharacterSort::ProgressHigh), vec![4, 2, 3, 1]);
-        assert_eq!(ids(CharacterSort::ProgressLow), vec![3, 1, 2, 4]);
+        assert_eq!(ids(CharacterSort::ProgressHigh), vec![1, 4, 2, 3]);
+        assert_eq!(ids(CharacterSort::ProgressLow), vec![3, 2, 4, 1]);
     }
 
     #[test]
